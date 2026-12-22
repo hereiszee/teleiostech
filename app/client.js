@@ -121,7 +121,7 @@ export const clientScreen = (page, me, [id, tab]) => {
           const some = await db.log(id, last);
           wait.remove();
           list.append(...some.map(a => orSo(() => h("li", {}, h("p", { class: "meta" }, `${day(a.at)}, ${time(a.at)}`), h("div", {}, told(a))))));
-          last = some.at(-1)?.id; more.hidden = some.length < 50;
+          last = some.at(-1) || last; more.hidden = some.length < 50;
         } catch (e) { wait.replaceWith(broken(e, load)); if (last) fail(e.message); }
       };
       more.onclick = next; next();

@@ -110,8 +110,8 @@ export const savePayment = (id, v) => change("payments", "id", id, v);
 export const removePayment = id => ask(supa.from("payments").delete().eq("id", id).select("id").single());
 
 export const log = (id, before) => {
-  let q = supa.from("activity").select("id,actor_id,kind,detail,at").eq("client_id", id).order("id", { ascending: false }).limit(50);
-  if (before) q = q.lt("id", before);
+  let q = supa.from("activity").select("id,actor_id,kind,detail,at").eq("client_id", id).order("at", { ascending: false }).order("id", { ascending: false }).limit(50);
+  if (before) q = q.or(`at.lt."${before.at}",and(at.eq."${before.at}",id.lt.${before.id})`);
   return ask(q);
 };
 

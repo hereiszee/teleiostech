@@ -262,7 +262,7 @@ await check("Every action is logged with who did it", async () => {
   await must(rest(salesA, "PATCH", `clients?id=eq.${cid}`, { stage: "quoted" }));
   await must(rest(salesA, "PATCH", `clients?id=eq.${cid}`, { phone: "123" }));
   await must(rest(tech, "PATCH", `client_tech?client_id=eq.${cid}`, { status: "done" }));
-  const log = (await rows(admin, `activity?client_id=eq.${cid}&order=id`)).map(a => `${a.kind}:${[salesA, tech, owner].find(p => p.id === a.actor_id)?.name}`);
+  const log = (await rows(admin, `activity?client_id=eq.${cid}&order=at`)).map(a => `${a.kind}:${[salesA, tech, owner].find(p => p.id === a.actor_id)?.name}`);
   const stage = await one(`activity?client_id=eq.${cid}&kind=eq.stage`);
   const want = "created:salesA notes_edited:salesA tech_note:tech money_edited:owner payment:salesA stage:salesA edited:salesA tech_status:tech";
   return log.join(" ") === want && stage.detail.from === "new_lead" && stage.detail.to === "quoted" || log;
@@ -273,12 +273,36 @@ await check("A tech update moves a client up the list", async () => {
   return (await one(`clients?id=eq.${id}`)).updated_at > before;
 });
 await check("Money leaves no trace on the client that tech could notice", async () => {
-  const { cid, pay } = await fixture(), see = async () => JSON.stringify(await rows(tech, `clients?id=eq.${cid}&select=*,xmin`)), before = await see(), id = uuid();
+  const { cid, pay } = await fixture(), see = async () => JSON.stringify(await rows(tech, `clients?id=eq.${cid}`)), before = await see(), id = uuid();
   await must(rest(salesA, "POST", "payments", { id, client_id: cid, amount: 9 }));
   await must(rest(owner, "PATCH", `payments?id=eq.${pay}`, { amount: 11 }));
   await must(rest(owner, "DELETE", `payments?id=eq.${id}`));
   await must(rest(salesA, "PATCH", `client_money?client_id=eq.${cid}`, { quoted: 12 }));
   return before.length > 9 && (await see()) === before && (await rows(owner, `activity?client_id=eq.${cid}&area=eq.money`)).length === 6;
+});
+await check("Tech cannot tell a client with money entries from one without, by ids, order, counts or Postgres's own columns", async () => {
+  // The same visible steps on both, with money going on between them on the first only.
+  const rich = await newClient(salesA, { p_notes: "n" }), poor = await newClient(salesA, { p_notes: "n" });
+  for (const id of [rich, poor]) for (const step of ["contacted", "quoted", "paid"]) {
+    if (id === rich) { await must(rest(salesA, "POST", "payments", { client_id: id, amount: 3 })); await must(rest(salesA, "PATCH", `client_money?client_id=eq.${id}`, { quoted: step.length })); }
+    await must(rest(salesA, "PATCH", `clients?id=eq.${id}`, { stage: step }));
+    await must(rest(tech, "POST", "tech_notes", { client_id: id, body: step }));
+  }
+  const look = async (id, order) => (await rows(tech, `activity?client_id=eq.${id}${order}`));
+  for (const order of ["", "&order=at", "&order=at.desc,id.desc"]) {
+    const [a, b] = [await look(rich, order), await look(poor, order)], said = l => l.map(x => x.kind + JSON.stringify(x.detail)), words = l => (order ? said(l) : said(l).sort()).join();   // unasked, any order will do
+    if (a.length !== 8 || words(a) !== words(b)) return `differ with "${order}": ${words(a)} / ${words(b)}`;
+    if (![...a, ...b].every(x => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab]/.test(x.id))) return `ids say something: ${a.map(x => x.id)}`;
+    if (Object.keys(a[0]).sort().join() !== "actor_id,area,at,client_id,detail,id,kind") return Object.keys(a[0]);
+  }
+  for (const t of ["activity", "clients", "tech_notes", "client_notes", "client_tech", "profiles"]) for (const col of ["ctid", "xmin", "cmin", "xmax", "tableoid"]) {
+    const r = await rest(tech, "GET", `${t}?select=${col}&limit=1`); if (r.ok) return `${t}.${col} can be read: ${JSON.stringify(r.data)}`;
+  }
+  const refused = await rest(tech, "GET", `activity?client_id=eq.${rich}&order=ctid`); return !refused.ok || "can sort by position on disk";
+});
+await check("History keeps the order things happened in, even within one save", async () => {
+  const { cid } = await fixture(); await must(rest(owner, "PATCH", `clients?id=eq.${cid}`, { phone: "1", stage: "paid", assigned_to: salesB.id }));
+  const l = (await rows(owner, `activity?client_id=eq.${cid}&order=at`)); return new Set(l.map(x => x.at)).size === l.length && l.slice(0, 2).map(x => x.kind).join() === "created,notes_edited" && l.slice(-3).map(x => x.kind).join() === "edited,stage,reassigned" || l.map(x => x.kind);
 });
 // PostgREST obeys every Prefer line but shows a pre-request function only the last one, so the guess is
 // asked for on its own, and hidden before and after a harmless line.

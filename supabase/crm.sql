@@ -102,14 +102,25 @@ create table if not exists public.payments (
 -- The history. Written only by the triggers below. actor_id is empty only when a change was
 -- made from the Supabase dashboard rather than by a signed-in person.
 create table if not exists public.activity (
-  id        bigint generated always as identity primary key,
+  id        uuid primary key default gen_random_uuid(),
   client_id uuid not null references public.clients (id) on delete cascade,
   actor_id  uuid references public.profiles (id),
   area      text not null check (area in ('client','notes','tech','money')),
   kind      text not null,
   detail    jsonb not null default '{}',
-  at        timestamptz not null default now()
+  at        timestamptz not null default clock_timestamp()
 );
+-- Ids are random and the order comes from the clock. A running number would show tech how many
+-- lines are hidden from them. The first version had one, so change it if it is there.
+do $$
+begin
+  if (select atttypid from pg_attribute where attrelid = 'public.activity'::regclass and attname = 'id') = 'bigint'::regtype then
+    drop index if exists public.activity_client;
+    alter table public.activity alter column id drop identity;
+    alter table public.activity alter column id type uuid using gen_random_uuid(),
+      alter column id set default gen_random_uuid(), alter column at set default clock_timestamp();
+  end if;
+end $$;
 
 -- 'NaN' counts as larger than every number and 'infinity' is a valid date, so both need an upper limit.
 alter table public.client_money
@@ -130,7 +141,7 @@ create index if not exists tech_notes_client   on public.tech_notes (client_id, 
 create index if not exists tech_notes_author   on public.tech_notes (author_id);
 create index if not exists payments_client     on public.payments (client_id, paid_on desc);
 create index if not exists payments_recorder   on public.payments (recorded_by);
-create index if not exists activity_client     on public.activity (client_id, id desc);
+create index if not exists activity_client     on public.activity (client_id, at desc, id desc);
 create index if not exists activity_actor      on public.activity (actor_id);
 
 -- 3. WHO IS ASKING ----------------------------------------------------------------------------
@@ -487,16 +498,26 @@ grant execute on function private.my_role(), private.is_my_client(uuid), private
 grant execute on function public.people(), public.add_client(uuid,text,text,text,text,public.service_kind[],text,uuid),
   public.save_client(uuid,text,text,text,text,public.service_kind[],text) to authenticated;
 
+-- Reading is granted column by column, because a grant on the whole table includes Postgres's own
+-- hidden columns (ctid, xmin), and those show gaps where rows are hidden.
+do $$
+declare t text;
+begin
+  foreach t in array array['profiles','clients','client_notes','client_tech','tech_notes','client_money','payments','activity']
+  loop
+    execute format('grant select (%s) on public.%I to authenticated',
+      (select string_agg(quote_ident(column_name), ', ') from information_schema.columns where table_schema = 'public' and table_name = t), t);
+  end loop;
+end $$;
 -- Columns left out here (created_by, author_id, recorded_by, every date stamp) cannot be sent at all.
-grant select, update (full_name, role, active) on public.profiles to authenticated;
-grant select, delete, insert (id, name, business, phone, email, services, assigned_to),
+grant update (full_name, role, active) on public.profiles to authenticated;
+grant delete, insert (id, name, business, phone, email, services, assigned_to),
   update (name, business, phone, email, services, stage, assigned_to) on public.clients to authenticated;
-grant select, insert (client_id, body), update (body) on public.client_notes to authenticated;
-grant select, update (status) on public.client_tech to authenticated;
-grant select, delete, insert (id, client_id, body), update (body) on public.tech_notes to authenticated;
-grant select, update (quoted, monthly, commission_pct) on public.client_money to authenticated;
-grant select, delete, insert (id, client_id, amount, paid_on, note), update (amount, paid_on, note) on public.payments to authenticated;
-grant select on public.activity to authenticated;
+grant insert (client_id, body), update (body) on public.client_notes to authenticated;
+grant update (status) on public.client_tech to authenticated;
+grant delete, insert (id, client_id, body), update (body) on public.tech_notes to authenticated;
+grant update (quoted, monthly, commission_pct) on public.client_money to authenticated;
+grant delete, insert (id, client_id, amount, paid_on, note), update (amount, paid_on, note) on public.payments to authenticated;
 
 -- 9. ROW LEVEL SECURITY -----------------------------------------------------------------------
 
