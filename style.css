@@ -16,7 +16,7 @@ h1{font-size:clamp(46px,min(7.6vw,13vh),108px);line-height:.96;letter-spacing:-.
 h2{font-size:var(--big);font-weight:400;line-height:1;letter-spacing:-.04em;text-transform:lowercase;text-wrap:balance}
 h1,.logo,.s h3{font-family:var(--caps);font-weight:400;text-transform:uppercase;line-height:1}
 h3{font-size:26px;font-weight:500;line-height:1.15;letter-spacing:-.02em}
-nav,.btn,.ask,.shop a,.bar,.how h3{text-transform:lowercase}
+nav,.btn,.login,.ask,.shop a,.bar,.how h3{text-transform:lowercase}
 .it,.ways span{text-transform:none}
 ::selection{background:var(--lime);color:var(--k)}
 .contact ::selection{background:var(--k);color:var(--w)}
@@ -37,7 +37,8 @@ header .in{display:flex;align-items:center;gap:24px;height:72px}
 header .logo{white-space:nowrap;min-height:44px;margin-right:auto}
 .logo svg{flex:none;width:32px;height:32px}
 header nav{display:flex;gap:24px;white-space:nowrap}
-header nav a,.tel{display:inline-flex;align-items:center;min-height:44px}
+header nav a,.tel,.login{display:inline-flex;align-items:center;min-height:44px}
+.login{white-space:nowrap;text-decoration:none}
 .tel{white-space:nowrap;text-decoration:none}
 
 .btn,.shop a{border:var(--line);background:var(--w);color:var(--k);box-shadow:4px 4px 0 var(--k);font-weight:600;text-decoration:none!important;transition:translate .1s,box-shadow .1s}
@@ -177,7 +178,9 @@ body:has(.lost){display:flex;flex-direction:column;min-height:100vh;min-height:1
   :root{--gut:16px}
   body:has(.bar){padding-bottom:calc(64px + env(safe-area-inset-bottom,0px))}
   html{scroll-padding-bottom:80px}
-  header .in{gap:8px}
+  header .in{gap:12px}
+  header .btn{padding:0 10px;font-size:16px}
+  .login{justify-content:center;min-width:44px;font-size:16px}
   .hero{padding-top:24px}
   h1{font-size:clamp(46px,min(15.5vw,8vh),92px);max-width:6.2em}
   .say p{margin:16px 0}
@@ -204,5 +207,6 @@ body:has(.lost){display:flex;flex-direction:column;min-height:100vh;min-height:1
   .bar .main{color:var(--k)}
 }
 @media(scripting:none){body:has(.bar){padding-bottom:0}.bar{display:none}}
-@media(max-width:350px){header .btn{padding:0 8px;font-size:16px}}
+@media(max-width:380px){header .in{gap:8px}header .logo{gap:6px;font-size:25px}}
+@media(max-width:350px){header .in{gap:4px}header .btn{padding:0 4px}header .logo{font-size:21px}header .logo svg{width:28px;height:28px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,::after{transition:none!important}}

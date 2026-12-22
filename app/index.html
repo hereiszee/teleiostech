@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The public site's policy, plus this app's manifest, service worker and Supabase. db.js narrows
+     connect-src to the one project named in config.js, so there is nothing to change here. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src https://*.supabase.co wss://*.supabase.co; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Teleios</title>
+<meta name="theme-color" content="#ffffff">
+<meta name="format-detection" content="telephone=no">
+<meta name="apple-mobile-web-app-title" content="Teleios">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preload" href="/fonts/anton.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/host-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="app.css">
+<script src="vendor/supabase-js-2.121.0.js" defer></script>
+<script src="main.js" type="module"></script>
+</head>
+<body>
+<div class="strips">
+  <p id="offline" class="strip" role="status" hidden>You’re offline. Keep typing if you need to. Nothing saves until you’re back.</p>
+  <div id="update" class="strip" role="status"></div>
+  <div id="hint" class="strip"></div>
+</div>
+<header id="bar" hidden>
+  <a class="logo" href="#/"><svg viewBox="0 0 40 40" aria-hidden="true"><path class="K" d="M0 0h40v40H0z"/><path class="W" d="M8 9h24v8H8zM16 17h8v15h-8z"/></svg>Teleios Tech</a>
+  <nav aria-label="Main"><a href="#/">clients</a><a class="add" href="#/new">add client</a><a href="#/team" hidden>team</a><a href="#/account">account</a></nav>
+</header>
+<main id="view"><noscript><div class="page"><h1>this needs JavaScript</h1><p>Turn it on in your browser and reload the page.</p></div></noscript></main>
+<div class="slabs"><div id="notice" role="status"></div><div id="alarm" role="alert"></div></div>
+<template id="door"><svg class="door" viewBox="582 414 84 188" aria-hidden="true"><path class="K" d="M582 414h84v188h-84z"/><path class="W" d="M593 426h62v112h-62z"/><path d="M593 500l62-66v28l-62 66z" class="L"/><path class="W o" d="M593 446h62v48h-62z"/><text x="624" y="484" text-anchor="middle"></text><circle class="L" cx="594" cy="554" r="5"/></svg></template>
+</body>
+</html>
