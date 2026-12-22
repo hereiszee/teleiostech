@@ -58,14 +58,13 @@ export const clientFields = [
   { name: "phone", label: "phone", type: "tel", max: 40, test: phone, enter: "next" },
   { name: "email", label: "email", type: "email", inputmode: "email", caps: "none", max: 254, enter: "next" },
   { name: "services", label: "what do they want?", type: "checks", options: SERVICES },
-  { name: "notes", label: "notes", type: "area", max: 5000 }
+  { name: "notes", label: "notes", type: "area", max: 5000, hint: "Visible to the tech team. Keep prices in the money section." }
 ];
 
-export const addScreen = (page, me) => {
-  const fields = me.role === "tech" ? clientFields.map(f => f.name === "notes" ? { ...f, hint: "For sales and owners. You won’t see this again after saving." } : f) : clientFields;
+export const addScreen = page => {
   page.classList.add("narrow", "adding");
   page.append(back("#/", "back to clients"), h("h1", { tabindex: -1 }, "add a client"), form({
-    key: "new", fields, button: "add client",
+    key: "new", fields: clientFields, button: "add client",
     save: (v, id) => db.addClient(id, v),
     done: (v, id) => {
       store.list = null;

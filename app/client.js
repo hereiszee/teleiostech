@@ -61,7 +61,7 @@ export const clientScreen = (page, me, [id, tab]) => {
       h("dl", {},
         fact("phone", c.phone), fact("email", c.email),
         fact("wants", c.services.length && h("ul", {}, c.services.map(s => h("li", {}, SERVICES[s])))),
-        !tech && fact("notes", c.client_notes?.body && h("p", { class: "typed" }, c.client_notes.body)),
+        fact("notes", c.client_notes?.body && h("p", { class: "typed" }, c.client_notes.body)),
         fact("looked after by", who(c.assigned_to), owner && h("button", { type: "button", class: "text", onclick: giveTo }, "change")),
         fact("added", `by ${who(c.created_by)}, ${day(c.created_at)}`)),
       canEdit && h("button", { type: "button", class: "btn", onclick: edit }, "edit details"),
@@ -100,7 +100,7 @@ export const clientScreen = (page, me, [id, tab]) => {
           m.commission_pct != null && fact("commission", `${money(Math.round(got * m.commission_pct) / 100)}, which is ${+m.commission_pct}% of what’s been received`)),
         h("div", { class: "row" },
           h("button", { type: "button", class: "btn", onclick: () => payment() }, "record a payment"),
-          owner && h("button", { type: "button", class: "btn", onclick: amounts }, "set amounts")),
+          h("button", { type: "button", class: "btn", onclick: amounts }, "set amounts")),
         h("h2", {}, "payments"),
         c.payments.length ? h("ul", { class: "log" }, c.payments.map(p => h("li", {},
           h("p", { class: "meta" }, `${day(p.paid_on)}, recorded by ${who(p.recorded_by)}`),
@@ -168,7 +168,7 @@ export const clientScreen = (page, me, [id, tab]) => {
   const amounts = () => inSheet("set amounts", { key: "amounts:" + id, button: "save amounts", values: c.client_money || {}, fields: [
     { name: "quoted", label: "quoted", type: "money" },
     { name: "monthly", label: "every month", type: "money", hint: "For continued payment. Leave empty if there isn’t one." },
-    { name: "commission_pct", label: "commission %", type: "money", hint: "Leave empty for no commission.", test: s => +s > 100 && "That’s more than 100%." }],
+    owner && { name: "commission_pct", label: "commission %", type: "money", hint: "Leave empty for no commission.", test: s => +s > 100 && "That’s more than 100%." }].filter(Boolean),
     save: v => db.saveMoney(id, v), done: () => saved("Amounts saved.") });
   const payment = p => inSheet(p ? "change payment" : "record a payment", { key: `payment:${p?.id || id}`, button: p ? "save payment" : "add payment", values: p || { paid_on: today() }, fields: [
     { name: "amount", label: "amount", type: "money", required: "How much was it?", test: s => +s <= 0 && "That has to be more than nothing." },

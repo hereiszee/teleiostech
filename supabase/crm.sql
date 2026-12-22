@@ -57,7 +57,7 @@ create table if not exists public.clients (
   updated_at  timestamptz not null default now()
 );
 
--- The general notes sit apart from the client because the tech role does not see them.
+-- The general notes sit apart from the client because the tech role can read but not change them.
 create table if not exists public.client_notes (
   client_id  uuid primary key references public.clients (id) on delete cascade,
   body       text not null default '' check (char_length(body) <= 5000),
@@ -231,6 +231,18 @@ begin
   return new;
 end $$;
 
+-- Sales set the quote and the monthly amount. What they earn from it is for an owner to set.
+create or replace function private.guard_money() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  new.updated_at := now();
+  if new.commission_pct is distinct from old.commission_pct and current_user in ('authenticated', 'anon')
+     and private.my_role() is distinct from 'owner' then
+    raise exception 'Only an owner can change the commission.' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+
 create or replace function private.can_hold_clients(person uuid) returns boolean
 language sql stable security definer set search_path = '' as $$
   select exists (select 1 from public.profiles where id = person and active and role <> 'pending')
@@ -362,7 +374,7 @@ create or replace trigger stamp before insert or update on public.tech_notes   f
 create or replace trigger stamp before insert or update on public.payments     for each row execute function private.stamp_payment();
 create or replace trigger touch before insert or update on public.client_notes for each row execute function private.touch();
 create or replace trigger touch before update on public.client_tech            for each row execute function private.touch();
-create or replace trigger touch before update on public.client_money           for each row execute function private.touch();
+create or replace trigger guard before update on public.client_money           for each row execute function private.guard_money();
 
 create or replace trigger log after insert or update on public.clients                for each row execute function private.log_client();
 create or replace trigger log after insert or update on public.client_notes           for each row execute function private.log_child();
@@ -479,10 +491,11 @@ create policy "sales updates" on public.clients for update to authenticated
   with check ((select private.my_role()) = 'sales' and (select auth.uid()) in (created_by, assigned_to));
 create policy "owner deletes" on public.clients for delete to authenticated using ((select private.my_role()) = 'owner');
 
--- client_notes: no reading for tech. A tech person who adds a client can write its first note.
+-- client_notes: tech reads them. A tech person who adds a client can write its first note.
 create policy "owner reads"   on public.client_notes for select to authenticated using ((select private.my_role()) = 'owner');
 create policy "sales reads"   on public.client_notes for select to authenticated
   using ((select private.my_role()) = 'sales' and private.is_my_client(client_id));
+create policy "tech reads"    on public.client_notes for select to authenticated using ((select private.my_role()) = 'tech');
 create policy "owner adds"    on public.client_notes for insert to authenticated with check ((select private.my_role()) = 'owner');
 create policy "sales adds"    on public.client_notes for insert to authenticated
   with check ((select private.my_role()) = 'sales' and private.is_my_client(client_id));
@@ -521,12 +534,16 @@ create policy "owner deletes" on public.tech_notes for delete to authenticated u
 create policy "tech deletes own" on public.tech_notes for delete to authenticated
   using ((select private.my_role()) = 'tech' and author_id = (select auth.uid()));
 
--- client_money: nothing for tech. Quote, monthly amount and commission are set by owners.
+-- client_money: nothing for tech. Sales set amounts on their own clients; guard_money keeps them
+-- off the commission.
 create policy "owner reads"   on public.client_money for select to authenticated using ((select private.my_role()) = 'owner');
 create policy "sales reads"   on public.client_money for select to authenticated
   using ((select private.my_role()) = 'sales' and private.is_my_client(client_id));
 create policy "owner updates" on public.client_money for update to authenticated
   using ((select private.my_role()) = 'owner') with check ((select private.my_role()) = 'owner');
+create policy "sales updates" on public.client_money for update to authenticated
+  using ((select private.my_role()) = 'sales' and private.is_my_client(client_id))
+  with check ((select private.my_role()) = 'sales' and private.is_my_client(client_id));
 
 -- payments: nothing for tech. Sales can record one, only an owner can correct or remove one.
 create policy "owner reads"   on public.payments for select to authenticated using ((select private.my_role()) = 'owner');
@@ -539,12 +556,12 @@ create policy "owner updates" on public.payments for update to authenticated
   using ((select private.my_role()) = 'owner') with check ((select private.my_role()) = 'owner');
 create policy "owner deletes" on public.payments for delete to authenticated using ((select private.my_role()) = 'owner');
 
--- activity: read only for everyone. Tech does not see lines about money or the general notes.
+-- activity: read only for everyone. Tech does not see lines about money.
 create policy "owner reads"   on public.activity for select to authenticated using ((select private.my_role()) = 'owner');
 create policy "sales reads"   on public.activity for select to authenticated
   using ((select private.my_role()) = 'sales' and private.is_my_client(client_id));
 create policy "tech reads"    on public.activity for select to authenticated
-  using ((select private.my_role()) = 'tech' and area in ('client','tech'));
+  using ((select private.my_role()) = 'tech' and area <> 'money');
 
 commit;
 

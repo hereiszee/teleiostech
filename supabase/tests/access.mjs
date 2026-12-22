@@ -51,12 +51,12 @@ const expected = {
   //              owner   salesA salesB tech    pending anon off
   profiles:      ["SU",   "",    "",    "",     "",     "",  ""],   // someone else's row
   clients:       ["SIUD", "SIU", "I",   "SI",   "",     "",  ""],   // I: a new client of their own
-  client_notes:  ["SIU",  "SIU", "",    "",     "",     "",  ""],
+  client_notes:  ["SIU",  "SIU", "",    "S",    "",     "",  ""],
   client_tech:   ["SU",   "S",   "",    "SU",   "",     "",  ""],
   tech_notes:    ["SIUD", "S",   "",    "SIUD", "",     "",  ""],   // tech: U and D on their own notes only
-  client_money:  ["SU",   "S",   "",    "",     "",     "",  ""],
+  client_money:  ["SU",   "SU",  "",    "",     "",     "",  ""],
   payments:      ["SIUD", "SI",  "",    "",     "",     "",  ""],
-  activity:      ["S",    "S",   "",    "S",    "",     "",  ""]    // tech: without money and notes lines
+  activity:      ["S",    "S",   "",    "S",    "",     "",  ""]    // tech: without money lines
 };
 const actors = [owner, salesA, salesB, tech, pending, anon, off];
 // A separate bystander for each, because they are all tested at once.
@@ -191,20 +191,35 @@ await check("Sales B cannot save over sales A's client through save_client", asy
 });
 for (const who of [pending, anon, off]) await check(`${who.name} cannot use add_client`, async () =>
   denied(await rest(who, "POST", "rpc/add_client", { p_id: uuid(), p_name: "x", p_business: "", p_phone: "", p_email: "", p_services: [], p_notes: "" })));
-await check("Tech history leaves out money and notes, sales and owner history has them", async () => {
+await check("Sales sets the quote and monthly amount on their own client", async () => {
+  const { cid } = await fixture();
+  await must(rest(salesA, "PATCH", `client_money?client_id=eq.${cid}`, { quoted: 2000, monthly: 75 }));
+  const m = await one(`client_money?client_id=eq.${cid}`);
+  return m.quoted === 2000 && m.monthly === 75 && m.commission_pct === 10;
+});
+await check("Sales sees the commission but cannot change, clear or first set it, alone or with other amounts", async () => {
+  const { cid, bare } = await fixture(), q = `client_money?client_id=eq.${cid}`;
+  if ((await one(q, salesA)).commission_pct !== 10) return "cannot see it";
+  for (const [path, body] of [[q, { commission_pct: 50 }], [q, { commission_pct: null }], [q, { quoted: 9, commission_pct: 50 }], [`client_money?client_id=eq.${bare}`, { commission_pct: 50 }]]) {
+    const r = await rest(salesA, "PATCH", path, body); if (r.code !== "42501") return r;
+  }
+  const m = await one(q); return m.commission_pct === 10 && m.quoted === 1000 && (await one(`client_money?client_id=eq.${bare}`)).commission_pct === null;
+});
+await check("Tech history leaves out money, sales and owner history has it", async () => {
   const { cid } = await fixture(), areas = async who => [...new Set((await rows(who, `activity?client_id=eq.${cid}`)).map(a => a.area))].sort().join();
   const got = [await areas(tech), await areas(salesA), await areas(owner)];
-  return got.join(" ") === "client,tech client,money,notes,tech client,money,notes,tech" || got;
+  return got.join(" ") === "client,notes,tech client,money,notes,tech client,money,notes,tech" || got;
 });
 await check("Tech cannot reach money by joining from the client, or through GraphQL", async () => {
   const { cid } = await fixture();
-  const j = await one(`clients?id=eq.${cid}&select=name,client_money(*),payments(*),client_notes(*)`, tech);
+  const j = await one(`clients?id=eq.${cid}&select=name,client_money(*),payments(*)`, tech);
   const g = await call(tech, "POST", "/graphql/v1", { query: "{ paymentsCollection { edges { node { amount } } } client_moneyCollection { edges { node { quoted } } } }" });
-  return !!j && !j.client_money && !j.payments.length && !j.client_notes && !/"(amount|quoted)":\s*"?\d/.test(JSON.stringify(g.data)) || j;
+  return !!j && !j.client_money && !j.payments.length && !/"(amount|quoted)":\s*"?\d/.test(JSON.stringify(g.data)) || j;
 });
-await check("A tech person who adds a client can write its first note but not read notes", async () => {
+await check("A tech person who adds a client can write its first note, read it, but not change it", async () => {
   const id = await newClient(tech, { p_notes: "from tech" });
-  return (await one(`client_notes?client_id=eq.${id}`)).body === "from tech" && !(await rows(tech, `client_notes?client_id=eq.${id}`)).length;
+  return (await one(`client_notes?client_id=eq.${id}`)).body === "from tech" && (await one(`client_notes?client_id=eq.${id}`, tech)).body === "from tech"
+    && (await rest(tech, "PATCH", `client_notes?client_id=eq.${id}`, { body: "x" }), (await one(`client_notes?client_id=eq.${id}`)).body === "from tech");
 });
 await check("Every action is logged with who did it", async () => {
   const { cid } = await fixture();

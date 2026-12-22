@@ -103,7 +103,7 @@ const asOwner = async () => {
   await p.locator(".err", { hasText: "don’t match" }).waitFor(); ok("a wrong password is explained", true); await shot(p, "phone-1b-sign-in-wrong");
   p.expectTrouble = false;
   await login(p, owner); await h1(p, "no clients yet"); await shot(p, "phone-2-empty"); ok("logs in with a password", true);
-  await p.click("text=add the first one"); await h1(p, "add a client"); await shot(p, "phone-3-add");
+  await p.click("text=add the first one"); await h1(p, "add a client"); await shot(p, "phone-3-add"); await p.locator("[name=notes]").scrollIntoViewIfNeeded(); await shot(p, "phone-3c-add-notes");
   await btn(p, "add client").click(); await p.locator(".problem:visible", { hasText: "Who is it?" }).waitFor(); ok("an empty form says what is missing", true);
   await p.fill("[name=name]", "Priya Raman"); await p.fill("[name=business]", "Raman Dental"); await p.fill("[name=phone]", "020 7946 0018"); await p.fill("[name=email]", "priya@ramandental.example");
   await p.locator("label.check", { hasText: "website" }).click(); await p.fill("[name=notes]", "<img src=x onerror=alert(1)> Wants online booking.");
@@ -150,7 +150,8 @@ const asSales = async () => {
   current = "sales, phone"; const p = await open("phone"); await login(p, sales); await h1(p, "no clients yet"); await shot(p, "phone-20-sales-empty");
   ok("does not see the owner’s client or the team link", await p.locator("a[href='#/team']").isHidden());
   await p.click("nav >> text=add client"); await p.fill("[name=name]", "Bartholomew Featherstonehaugh"); await p.fill("[name=business]", "Featherstonehaugh & Daughters Bookbinding"); await btn(p, "add client").click(); await h1(p, "Bartholomew"); await shot(p, "phone-21-long-name");
-  await p.click(".tabs >> text=money"); await btn(p, "record a payment").waitFor(); ok("can record payments, cannot set amounts", await btn(p, "set amounts").count() === 0);
+  await p.click(".tabs >> text=money"); await btn(p, "set amounts").click(); ok("is not offered the commission", await p.locator("[name=commission_pct]").count() === 0); await shot(p, "phone-21b-sales-amounts");
+  await p.fill("[name=quoted]", "300"); await btn(p, "save amounts").click(); await told(p, "Amounts saved"); ok("sets the quote on their own client", (await p.locator("section").innerText()).includes("£300"));
   await btn(p, "record a payment").click(); await p.fill("[name=amount]", "75"); await btn(p, "add payment").click(); await told(p, "£75 recorded"); ok("cannot change a payment once recorded", await p.locator(".acts").count() === 0);
   await p.click(".tabs >> text=tech"); await p.locator("p.state").waitFor(); ok("reads tech work but cannot change it", await p.locator("textarea").count() === 0);
   await p.goto(SITE + "/app/#/team"); await h1(p, "1 client"); ok("typing the team address goes nowhere", true); await shot(p, "phone-22-sales-list");
@@ -176,7 +177,7 @@ const asTech = async () => {
   current = "tech, phone"; const p = await open("phone"); await login(p, tech); await h1(p, "7 clients"); await shot(p, "phone-30-tech-list"); ok("sees every client", await p.locator(".list li").count() === 7);
   await p.click("text=Priya Raman"); await p.locator("button.state").waitFor(); const all = async () => (await p.locator("main").innerText()).toLowerCase();
   ok("has no money tab, no stage control", await p.locator(".tabs a").count() === 3 && await p.locator("button.stage").count() === 0); await shot(p, "phone-31-tech-client");
-  await p.click(".tabs >> text=details"); await p.locator("dl").waitFor(); ok("sees no notes field and cannot edit details", !(await all()).includes("online booking") && await btn(p, "edit details").count() === 0);
+  await p.click(".tabs >> text=details"); await p.locator("dl").waitFor(); await shot(p, "phone-32-tech-details"); ok("reads the notes but cannot edit details", (await all()).includes("online booking") && await btn(p, "edit details").count() === 0);
   await p.goto(p.url().replace("/details", "/money")); await p.locator("button.state").waitFor(); await p.click(".tabs >> text=history"); await p.locator(".log li").first().waitFor(); ok("finds no money anywhere, history included", !/£|payment|commission/.test(await all()));
   await p.click(".tabs >> text=tech"); await p.locator("button.state").click(); await btn(p, "done").click(); await told(p, "Tech work is done"); ok("changes tech status", true);
   await p.fill("textarea", "Site is live."); await btn(p, "add note").click(); await told(p, "Note added"); ok("can change own note only", await p.locator(".acts").count() === 1);
@@ -193,7 +194,7 @@ const asPending = async (o) => {
   await o.locator(".filter button", { hasText: "declined" }).click(); ok("filters by stage", await o.locator(".list li a").count() === 1); await o.locator(".filter button", { hasText: "all" }).click();
   await o.click("text=Ruth Vance"); await o.locator("dl").waitFor(); await btn(o, "change").click(); await shot(o, "phone-43-reassign"); await o.locator("dialog button", { hasText: "Bola Finch" }).click(); await told(o, "looked after by Bola Finch"); ok("reassigns a client", true);
   await o.click("nav >> text=team"); await o.locator(".team .name", { hasText: "Nina Holt" }).waitFor(); await shot(o, "phone-44-team");
-  await o.locator(".team button", { hasText: "Nina Holt" }).click(); await shot(o, "phone-45-role"); await o.locator("dialog button", { hasText: "Records payments" }).click(); await told(o, "is now sales"); ok("gives a role", true);
+  await o.locator(".team button", { hasText: "Nina Holt" }).click(); await shot(o, "phone-45-role"); await o.locator("dialog button", { hasText: "records payments" }).click(); await told(o, "is now sales"); ok("gives a role", true);
   await btn(p, "check again").click(); await h1(p, "no clients yet"); current = "pending, phone"; ok("is let in once an owner says so", true);
   current = "owner, phone"; o.expectTrouble = true;
   for (const x of await adm("GET", "/rest/v1/profiles?role=eq.owner&active=is.true")) if (x.id !== owner.id) await adm("PATCH", `/rest/v1/profiles?id=eq.${x.id}`, { active: false });

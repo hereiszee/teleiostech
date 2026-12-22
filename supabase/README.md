@@ -28,7 +28,7 @@ Once that is connected, also add `{{ .Token }}` to the **Magic link or OTP** ema
 - On the free plan Supabase may pause a project that goes quiet for a week (it emails first, and you can restore it), and you cannot download backups. For real client and payment records, the paid plan is worth it.
 - Running `crm.sql` again is safe, including after changes to it. It replaces its own rules and never removes data.
 - Someone who adds a client keeps seeing it after an owner passes it to somebody else. To change that, edit `private.is_my_client` and the two `clients` policies that mention `created_by, assigned_to`.
-- Only owners set the quote, monthly amount and commission. Letting sales set amounts takes a new policy on `client_money` and also a guard, or they could set their own commission.
+- Sales set the quote and monthly amount on their own clients. Only owners set the commission. The tech team reads a client's notes, so keep prices in the money section.
 
 ## Tests
 
