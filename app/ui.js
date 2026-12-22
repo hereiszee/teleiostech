@@ -54,8 +54,8 @@ export const newId = () => crypto.randomUUID();
 
 // --- telling people what happened ---
 const notice = document.getElementById("notice"), alarm = document.getElementById("alarm");
-let timer, saidAt = 0;
-const hush = () => { clearTimeout(timer); notice.replaceChildren(); alarm.replaceChildren(); };
+let timer, saidAt = 0, missed = false;
+const hush = () => { clearTimeout(timer); missed = false; notice.replaceChildren(); alarm.replaceChildren(); };
 const slab = (text, label, act) => h("div", { class: "slab" }, h("p", {}, text),
   h("button", { type: "button", class: "text", onclick: () => { hush(); act && act(); } }, label));
 // On moving to another screen: clear what is old, keep what was only just said.
@@ -63,11 +63,27 @@ export const settle = () => { if (Date.now() - saidAt > 800) hush(); };
 export const say = (text, undo) => { hush(); saidAt = Date.now(); notice.append(slab(text, undo ? "Undo" : "OK", undo)); timer = setTimeout(hush, 7000); };
 export const fail = text => { hush(); saidAt = Date.now(); alarm.append(slab(text, "OK")); };
 
+// The signal is back. Nothing is sent by itself: say what is still waiting and which button saves it.
+export const backOnline = () => {
+  const held = [...document.querySelectorAll("form[data-held]")], again = missed;
+  for (const f of held) {
+    const p = f.querySelector(".err");
+    p.removeAttribute("role"); p.textContent = "Not saved yet. " + f.dataset.held; p.hidden = false; // the message below is read out, so this is not
+  }
+  say(["Back online.", again && "Your last change wasn’t made, so make it again.", ...held.map(f => f.dataset.held)].filter(Boolean).join(" "));
+  // It comes unasked, so it must not land on the button it names or on the field being typed in.
+  const box = notice.getBoundingClientRect();
+  for (const e of [...held.map(f => f.querySelector("button:not([type])")), document.activeElement.closest("input,textarea,select")]) {
+    const r = e?.getBoundingClientRect();
+    if (r && r.bottom > box.top && r.top < box.bottom && r.left < box.right && r.right > box.left) e.scrollIntoView({ block: "nearest" });
+  }
+};
+
 // Changes something straight away, offers an undo, and puts it back if the database says no.
 export const swap = async ({ was, value, show, save, told, after }) => {
   show(value);
   try { await save(value); say(told(value), () => swap({ was: value, value: was, show, save, told, after })); after?.(); }
-  catch (e) { show(was); fail(`Not changed. ${e.message}`); }
+  catch (e) { show(was); fail(`Not changed. ${e.message}`); missed = !!e.offline; }
 };
 
 // --- choosing one of a few: the phone's or computer's own menu ---
@@ -178,16 +194,18 @@ export const form = options => {
       if (e.key === "Escape" && quit) { e.preventDefault(); quit(); }
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); el.requestSubmit(); }
     },
-    oninput: () => key && draft.set(key, { id, values: read() }),
+    oninput: () => key && draft.set(key, { id, values: read(), tried: !!el.dataset.held }),
     onsubmit: async e => {
       e.preventDefault();
       const v = read();
-      err.hidden = true;
+      err.hidden = true; err.setAttribute("role", "alert");
       if (!check(v)) return;
+      delete el.dataset.held;
       await busy(submit, async () => {
         try {
           await save(v, id);
         } catch (e) {
+          if (e.offline) { hold(); if (key) draft.set(key, { id, values: read(), tried: true }); }
           err.textContent = `Not saved. ${e.message}` + (key && e.offline ? " What you typed is kept on this phone. Press the button again when you’re back." : "");
           return void (err.hidden = false);
         }
@@ -195,6 +213,9 @@ export const form = options => {
         await done?.(v, id);
       }, "Saving");
     } }, found, ...rows, err, h("div", { class: "row" }, submit, quit && h("button", { type: "button", class: "btn", onclick: quit }, "Cancel")));
+  // Marks a form whose save failed for lack of signal, with what to do about it. See backOnline.
+  const hold = () => { el.dataset.held = `Press ${button} to ${key ? "save" : "try again"}.`; };
+  if (kept?.tried) hold();
   return el;
 };
 

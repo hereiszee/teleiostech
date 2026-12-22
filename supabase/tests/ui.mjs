@@ -128,7 +128,11 @@ const asOwner = async () => {
   await p.context().setOffline(false); await p.locator("#offline").waitFor({ state: "hidden" }); await p.waitForTimeout(100); const back = await notes(); await p.context().setOffline(true); await p.locator("#off").waitFor(); await p.waitForTimeout(100); const again = await notes();
   ok("losing or finding signal does not move what you are looking at", Math.abs(at - back) < 2 && Math.abs(at - again) < 2, `${at}, ${back}, ${again}`); await p.setViewportSize(sizes.phone);
   await p.reload(); await h1(p, "Add client"); ok("the app opens with no signal, typing still there", await p.inputValue("[name=name]") === "Priya Raman");
-  await p.context().setOffline(false); await p.locator("#offline").waitFor({ state: "hidden" }); p.expectTrouble = false;
+  await p.setViewportSize({ width: 360, height: 440 }); await p.locator("form button.main").evaluate(b => { b.focus({ preventScroll: true }); scrollBy(0, b.getBoundingClientRect().bottom - innerHeight + 70); });
+  await p.context().setOffline(false); await told(p, "Back online. Press Add client to save."); p.expectTrouble = false;
+  ok("back online: says so, and what to press, to a screen reader too", await p.locator("#notice").getAttribute("role") === "status" && await p.locator("#offline").isHidden() && await p.locator("#off").isHidden() && (await p.locator("form .err").innerText()) === "Not saved yet. Press Add client to save.");
+  ok("back online: the message is not on top of the button it names", await p.evaluate(() => { const b = document.querySelector("form button.main").getBoundingClientRect(), n = document.querySelector("#notice .slab").getBoundingClientRect(); return b.bottom <= n.top && b.top >= 0; })); await p.setViewportSize(sizes.phone); await shot(p, "phone-4b-back-online");
+  await p.locator("#notice .slab").waitFor({ state: "detached" }); ok("back online: the message clears itself, and nothing was sent by itself", (await adm("GET", "/rest/v1/clients?name=eq.Priya%20Raman&select=id")).length === 0 && await p.inputValue("[name=name]") === "Priya Raman");
   await btn(p, "Add client").click(); await h1(p, "Priya Raman"); await told(p, "Priya Raman added"); await p.locator(".facts").waitFor(); await shot(p, "phone-5-client"); ok("adds a client", true);
   ok("markup typed into notes stays text", await p.locator("main img").count() === 0 && await p.getByText("<img src=x").count() === 1);
   ok("the phone number and the email are links to press", await p.locator("a[href='tel:02079460018']").isVisible() && await p.locator("a[href='mailto:priya@ramandental.example']").isVisible());
@@ -140,6 +144,8 @@ const asOwner = async () => {
   ok("a failed stage change is put back and explained", await shows(p, "Stage") === "Quoted"); await shot(p, "phone-6-stage-failed");
   await p.setViewportSize({ width: 360, height: 440 }); await uncovered(p, "a client, with an error showing"); await p.setViewportSize(sizes.phone);
   await p.unrouteAll(); p.expectTrouble = false; await p.click("#alarm button");
+  await p.context().setOffline(true); await p.locator("#off").waitFor(); await p.context().setOffline(false); await p.locator("#notice .slab").waitFor(); ok("back online with nothing waiting: just says so", await p.locator("#notice p").innerText() === "Back online.");
+  p.expectTrouble = true; await p.context().setOffline(true); await p.locator("#off").waitFor(); await choose(p, "Stage", "Paid"); await p.locator("#alarm", { hasText: "Not changed" }).waitFor(); await p.context().setOffline(false); await told(p, "Your last change wasn’t made, so make it again."); ok("back online after a change that failed: says it wasn’t made", await shows(p, "Stage") === "Quoted"); p.expectTrouble = false; await p.click("#notice button");
   // money, all from the keyboard once a form is open
   await btn(p, "Edit amounts").click(); await p.fill("[name=quoted]", "1,200"); await p.fill("[name=commission_pct]", "10"); await shot(p, "phone-7-amounts"); await p.keyboard.press("Enter"); await told(p, "Amounts saved"); ok("Enter saves a form, and focus goes back to its button", await focused(p) === "Edit amounts");
   await p.fill("textarea[name=body]", "Half a no");

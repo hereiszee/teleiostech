@@ -1,6 +1,6 @@
 // Starts the app, works out who is here, and moves between screens.
 import * as db from "./db.js";
-import { h, draftsFor, settle, fail, broken, waiting } from "./ui.js";
+import { h, draftsFor, settle, fail, broken, waiting, backOnline } from "./ui.js";
 import { listScreen, addScreen, store } from "./clients.js";
 import { clientScreen } from "./client.js";
 import { teamScreen, accountScreen, forget, signingOut, ME } from "./team.js";
@@ -88,7 +88,7 @@ const connection = () => {
   if (scrolled) scrollBy(0, view.getBoundingClientRect().top - was);
   requestAnimationFrame(() => { root.style.overflowAnchor = ""; });
 };
-addEventListener("online", () => { connection(); if (db.configured) me ? refresh?.() : enter(); });
+addEventListener("online", () => { const was = !offline.hidden; connection(); if (was) backOnline(); if (db.configured) me ? refresh?.() : enter(); });
 addEventListener("offline", connection);
 connection();
 
