@@ -3,25 +3,38 @@
 About 20 minutes, once, in the [Supabase dashboard](https://supabase.com/dashboard).
 
 1. **Make a project.** Pick the region nearest the team. Keep the database password somewhere safe. The app never needs it.
-2. **Run the SQL.** SQL Editor, New query, paste all of `crm.sql`, Run. The last block does nothing yet.
-3. **Turn off public sign-ups.** Authentication, Sign In / Providers: switch off **Allow new users to sign up**. Leave the Email provider on. In its settings, set the minimum password length to 10.
-4. **Set the addresses.** Authentication, URL Configuration: Site URL `https://teleiostech.co/app/`, and add the same address under Redirect URLs.
-5. **Create the three logins.** Authentication, Users, Add user, Create new user. Type the email and a temporary password, and tick **Auto Confirm User**. Give each person their password in person or by phone. They can change it in the app under account.
-6. **Make them owners.** Copy the block marked OWNERS at the end of `crm.sql` into a new query, put in the three real email addresses, Run. The table that appears should say `owner` beside all three. Do this in the editor only: this repository is published with the website, so real addresses must not be saved here.
-7. **Connect the app.** Copy the project URL and the **publishable** key (`sb_publishable_...`, under Project Settings, API Keys) into `app/config.js`. Never the secret or `service_role` key.
+2. **Run the SQL.** SQL Editor, New query, paste all of `crm.sql`, Run.
+3. **Go through the [dashboard settings](#dashboard-settings) below**, all of them, before anyone has a login.
+4. **Create the three logins.** Authentication, Users, Add user, Create new user. Type the email and a temporary password, and tick **Auto Confirm User**. Give each person their password in person or by phone. They can change it in the app under account.
+5. **Make them owners.** Paste `owners.sql` into a new query, put in the three real email addresses, Run. The table that appears should say `owner` beside all three. Do this in the editor only: this repository is published with the website, so real addresses must not be saved here. It is run once. It refuses while a placeholder address is left in, and once there is an owner.
+6. **Connect the app.** Copy the project URL and the **publishable** key (`sb_publishable_...`, under Project Settings, API Keys) into `app/config.js`. Never the secret or `service_role` key.
+
+## Dashboard settings
+
+Tick these off. The names are the ones the dashboard uses, though it does move them around.
+
+- [ ] Authentication, Sign In / Providers: **Allow new users to sign up** is **off**.
+- [ ] The same page: **Confirm email** is **on**.
+- [ ] The same page, Email provider: enabled, **Minimum password length** is **10**, **Secure password change** is **on**.
+- [ ] Authentication, URL Configuration: **Site URL** is `https://teleiostech.co/app/`.
+- [ ] The same page, **Redirect URLs**: only `https://teleiostech.co/app/`. No wildcards, nothing else.
+
+Two things to know. Checking new passwords against known leaks (**Leaked password protection**) needs a paid plan, so turn it on if you have one. The app does not ask for a second step at login (MFA) yet, so a good password matters.
 
 ## Adding someone later
 
-Step 5 again. They log in, see "waiting for an owner to give you access", and an owner picks their role on the team screen.
-When someone leaves, switch off their access on the team screen. That works at once. Don't delete their login: their name is on the clients they added, and Supabase will refuse.
+Step 4 again. They log in, see "waiting for an owner to give you access", and an owner picks their role on the team screen.
+When someone leaves, switch off their access on the team screen. That works at once. Don't delete their login: their name is on the clients they added, and Supabase will refuse. It also refuses to delete the last owner.
 
 ## Emailed links
+
+A link logs you in only in the browser that asked for it, so ask for it from the app's own log in screen. **Invite user**, **Send magic link** and **Send password recovery** in the dashboard send a kind the app ignores on purpose: a login carried in a link could be anybody's.
 
 Passwords work from the start. Emailed links need one more thing. Supabase's built-in sender only delivers to people who are members of your Supabase organisation, and only 2 emails an hour for the whole project, on every plan ([docs](https://supabase.com/docs/guides/auth/auth-smtp)).
 
 To send links to anyone else, connect an email service under Authentication, Emails, SMTP Settings. Resend, Postmark and Amazon SES are among those that work, and you will need to prove you own teleiostech.co by adding DNS records they give you. The limit then starts at 30 an hour and can be raised.
 
-Once that is connected, also add `{{ .Token }}` to the **Magic link or OTP** email template. On an iPhone, a link opens in Safari, not in the app on the home screen, so the app also accepts a typed code. New projects on the free plan cannot edit templates until an email service is connected. Until then, iPhone home screen users should log in with a password.
+Once that is connected, also add `{{ .Token }}` to the **Magic link or OTP** email template. On an iPhone, a link opens in Safari, which cannot log in the app on the home screen, so the app also accepts a typed code. New projects on the free plan cannot edit templates until an email service is connected. Until then, iPhone home screen users should log in with a password.
 
 ## The free plan: pausing and backups
 
@@ -40,9 +53,11 @@ Neither includes the logins themselves. Never save a copy in this repository: ev
 
 ## Worth knowing
 
-- Running `crm.sql` again is safe, including after changes to it. It replaces its own rules and never removes data.
+- Running `crm.sql` again is safe, including after changes to it. It replaces its own rules, never removes data and never gives anyone a role.
 - A salesperson sees the clients assigned to them. When an owner passes a client to somebody else, the first person stops seeing it, even if they added it. "Added by" stays on the record for good.
 - Sales set the quote and monthly amount on their own clients. Only owners set the commission. The tech team reads a client's notes, so keep prices in the money section.
+- Payments and amounts do not move a client up the list. The tech team sees that order, and could tell from it that money had come in.
+- Sales see the names of people on their own clients, and nobody else's.
 
 ## Tests
 

@@ -32,9 +32,12 @@ export const teamScreen = (page, me) => {
 };
 
 export const ME = "teleios-crm-me";
+// What this device keeps about the person: who they are, and anything half typed.
+export const forget = () => { draft.dropAll(); localStorage.removeItem(ME); };
+let onPurpose = false;
+export const signingOut = () => onPurpose;
 export const signOut = async button => busy(button, async () => {
-  draft.dropAll();
-  localStorage.removeItem(ME); // first, so that main.js knows this was on purpose
+  onPurpose = true; forget();
   try { await db.auth.signOut({ scope: "local" }); } catch { /* no signal: forgetting the login on this phone is what matters */ }
   localStorage.removeItem(db.SESSION);
   location.replace(location.pathname); location.reload();
@@ -42,7 +45,6 @@ export const signOut = async button => busy(button, async () => {
 
 export const accountScreen = (page, me) => {
   page.classList.add("narrow");
-  if (["invite", "recovery"].includes(db.arrived.type)) page.append(h("p", { class: "kept" }, "You’re in. Set a password below so you can log in without an email next time."));
   page.append(h("h1", { tabindex: -1 }, "account"),
     h("p", {}, `${me.email}, ${ROLES[me.role][0]}`),
     form({ main: false, button: "save name", values: { name: me.full_name }, fields: [{ name: "name", label: "your name", required: "The team needs something to call you.", max: 80, caps: "words", autocomplete: "name", hint: "Shown beside everything you add." }],

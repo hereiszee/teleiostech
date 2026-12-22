@@ -25,6 +25,7 @@ auto_expose_new_tables = false
 major_version = 17
 [auth]
 enable_signup = false
+minimum_password_length = 10
 site_url = "https://teleiostech.co/app/"
 additional_redirect_urls = ["https://teleiostech.co/app/"]
 [auth.rate_limit]
@@ -34,6 +35,8 @@ token_refresh = 1000
 token_verifications = 1000
 [auth.email]
 enabled = true
+enable_confirmations = true
+secure_password_change = true
 max_frequency = "1s"
 [auth.email.template.magic_link]
 subject = "Log in"

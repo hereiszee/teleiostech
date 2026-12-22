@@ -4,8 +4,20 @@ import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
 export const configured = !/YOUR-/.test(SUPABASE_URL + SUPABASE_KEY);
 export const SESSION = "teleios-crm";
 
-// What an emailed link brought with it, read before the library tidies the address bar.
-export const arrived = Object.fromEntries(new URLSearchParams(/(access_token|error)=/.test(location.hash) ? location.hash.slice(1) : ""));
+// What an emailed link brought with it: a one-time code, which only works in the browser that asked
+// for the link, or an error. A ready-made login in the address is never accepted, because anyone
+// could send a link that quietly logs you in as somebody else. It is wiped before the library looks.
+export const arrived = {};
+const LOOSE = /^((provider_)?(access|refresh)_token|token_type|expires_(in|at)|type|error(_code|_description)?)$/;
+export const tidy = (codeToo = false) => {
+  const url = new URL(location.href), query = url.searchParams, hash = new URLSearchParams(url.hash.slice(1));
+  for (const from of [query, hash]) if (from.get("error")) arrived.error = from.get("error_code") || from.get("error");
+  if ([...hash.keys()].some(k => LOOSE.test(k))) url.hash = "";
+  for (const k of [...query.keys()]) if (LOOSE.test(k)) query.delete(k);
+  if (query.has("code")) { arrived.code = true; if (codeToo) query.delete("code"); }
+  if (url.href !== location.href) history.replaceState(null, "", url);
+};
+tidy();
 
 if (configured) {
   const { origin, host } = new URL(SUPABASE_URL);
@@ -18,7 +30,7 @@ if (configured) {
 // A phone with one bar of signal can hang for minutes. Give up after 20 seconds and say so.
 const patient = (url, o = {}) => fetch(url, { ...o, signal: o.signal || AbortSignal.timeout(20000) });
 const supa = configured && window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
-  auth: { storageKey: SESSION, flowType: "implicit" }, global: { fetch: patient }
+  auth: { storageKey: SESSION, flowType: "pkce" }, global: { fetch: patient }
 });
 export const auth = supa && supa.auth;
 
@@ -32,7 +44,8 @@ const plain = e => {
   if (code === "over_email_send_rate_limit") return "Too many emails have been sent for now. Use your password, or try again in an hour.";
   if (code.startsWith("over_")) return "Too many tries. Wait a few minutes and try again.";
   if (code === "otp_expired") return "That code or link is wrong or has expired. Ask for a new one.";
-  if (/reauth|current_password/.test(code)) return "For safety, sign out, log in with an emailed link, then set the password.";
+  if (/reauth/.test(code)) return "For safety, sign out and log in again, then set the password.";
+  if (/current_password/.test(code)) return "For safety, sign out, log in with an emailed link, then set the password.";
   if (/password/.test(code)) return m.replace(/\.?$/, ".");
   if (code === "PGRST301" || code === "PGRST303" || e.status === 401) return "Your login has ended. Sign out and log in again.";
   if (code === "P0001" || code === "42501" && /^(Only|You) /.test(m)) return m;
@@ -53,7 +66,9 @@ export const ask = async promise => {
 // again, the database already has that id, which means it was saved the first time.
 const once = p => ask(p).catch(e => { if (e.code !== "23505") throw e; });
 
-export const me = id => ask(supa.from("profiles").select("id,email,full_name,role,active").eq("id", id).single());
+// ended: the server no longer knows this login, so there is nothing to go back to.
+export const me = id => ask(supa.from("profiles").select("id,email,full_name,role,active").eq("id", id).single())
+  .catch(e => { throw Object.assign(e, { ended: ["PGRST116", "PGRST301", "PGRST303"].includes(e.code) }); });
 export const rename = (id, full_name) => ask(supa.from("profiles").update({ full_name }).eq("id", id).select("id").single());
 
 let names = new Map();
@@ -94,7 +109,7 @@ export const addPayment = (id, client_id, v) => once(supa.from("payments").inser
 export const savePayment = (id, v) => change("payments", "id", id, v);
 export const removePayment = id => ask(supa.from("payments").delete().eq("id", id).select("id").single());
 
-export const history = (id, before) => {
+export const log = (id, before) => {
   let q = supa.from("activity").select("id,actor_id,kind,detail,at").eq("client_id", id).order("id", { ascending: false }).limit(50);
   if (before) q = q.lt("id", before);
   return ask(q);

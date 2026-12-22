@@ -1,6 +1,6 @@
 // One client: who they are, where they have got to, the tech work, the money and the history.
 import * as db from "./db.js";
-import { h, fit, STAGES, TECH, SERVICES, money, total, day, time, today, say, fail, sheet, choose, confirmSheet, form, back, waiting, broken } from "./ui.js";
+import { h, fit, STAGES, TECH, SERVICES, money, percent, total, day, time, today, orSo, say, fail, sheet, choose, confirmSheet, form, back, waiting, broken } from "./ui.js";
 import { store, clientFields } from "./clients.js";
 
 export const clientScreen = (page, me, [id, tab]) => {
@@ -18,6 +18,7 @@ export const clientScreen = (page, me, [id, tab]) => {
   page.append(back("#/", "back to clients"), head, side);
 
   const load = async () => {
+    const had = c;
     try {
       const [row] = await Promise.all([db.client(id), db.loadNames()]);
       if (!page.isConnected) return;
@@ -28,7 +29,7 @@ export const clientScreen = (page, me, [id, tab]) => {
       c = row; draw();
     } catch (e) {
       if (!page.isConnected) return;
-      c ? fail(e.message) : body.replaceChildren(broken(e, () => { body.replaceChildren(waiting()); load(); }));
+      had ? fail(e.message) : body.replaceChildren(broken(e, () => { body.replaceChildren(waiting()); load(); }));
     }
   };
   // Show a change straight away, put it back if the database says no.
@@ -97,18 +98,18 @@ export const clientScreen = (page, me, [id, tab]) => {
           fact("quoted", m.quoted != null && money(m.quoted)),
           left > 0 && fact("still to come", money(left)),
           fact("every month", m.monthly != null && money(m.monthly)),
-          m.commission_pct != null && fact("commission", `${money(Math.round(got * m.commission_pct) / 100)}, which is ${+m.commission_pct}% of what’s been received`)),
+          m.commission_pct != null && fact("commission", `${money(Math.round(got * m.commission_pct) / 100)}, which is ${percent(m.commission_pct)} of what’s been received`)),
         h("div", { class: "row" },
           h("button", { type: "button", class: "btn", onclick: () => payment() }, "record a payment"),
           h("button", { type: "button", class: "btn", onclick: amounts }, "set amounts")),
         h("h2", {}, "payments"),
-        c.payments.length ? h("ul", { class: "log" }, c.payments.map(p => h("li", {},
+        c.payments.length ? h("ul", { class: "log" }, c.payments.map(p => orSo(() => h("li", {},
           h("p", { class: "meta" }, `${day(p.paid_on)}, recorded by ${who(p.recorded_by)}`),
           h("div", {}, h("p", { class: "amount" }, money(p.amount)), p.note && h("p", { class: "typed" }, p.note),
             owner && h("p", { class: "acts" },
               h("button", { type: "button", class: "text", "aria-label": `change the ${money(p.amount)} payment`, onclick: () => payment(p) }, "change"),
               h("button", { type: "button", class: "text", "aria-label": `remove the ${money(p.amount)} payment`, onclick: () => confirmSheet(`remove ${money(p.amount)}?`, "It comes off the total. The history keeps a record of it.", "remove payment",
-                async () => { await db.removePayment(p.id); await saved("Payment removed."); }) }, "remove"))))))
+                async () => { await db.removePayment(p.id); await saved("Payment removed."); }) }, "remove")))))))
           : h("p", { class: "nothing" }, "Nothing received yet.")
       ];
     },
@@ -117,9 +118,9 @@ export const clientScreen = (page, me, [id, tab]) => {
       let last;
       const next = async () => {
         try {
-          const some = await db.history(id, last);
+          const some = await db.log(id, last);
           wait.remove();
-          list.append(...some.map(a => h("li", {}, h("p", { class: "meta" }, `${day(a.at)}, ${time(a.at)}`), h("div", {}, told(a)))));
+          list.append(...some.map(a => orSo(() => h("li", {}, h("p", { class: "meta" }, `${day(a.at)}, ${time(a.at)}`), h("div", {}, told(a))))));
           last = some.at(-1)?.id; more.hidden = some.length < 50;
         } catch (e) { wait.replaceWith(broken(e, load)); if (last) fail(e.message); }
       };
@@ -130,9 +131,10 @@ export const clientScreen = (page, me, [id, tab]) => {
 
   // --- history, in words ---
   const label = { name: "the name", business: "the business", phone: "the phone", email: "the email", services: "what they want", quoted: "the quote", monthly: "the monthly amount", commission_pct: "commission", amount: "the amount", paid_on: "the date", note: "the note", body: "a tech note" };
-  const show = (field, v) => v == null || v === "" || Array.isArray(v) && !v.length ? "nothing" : field === "services" ? v.map(s => SERVICES[s]).join(", ")
-    : field === "commission_pct" ? +v + "%" : ["quoted", "monthly", "amount"].includes(field) ? money(v) : field === "paid_on" ? day(v) : v;
+  const show = (field, v) => v == null || v === "" || Array.isArray(v) && !v.length ? "nothing" : field === "services" ? v.map(s => word(SERVICES, s)).join(", ")
+    : field === "commission_pct" ? percent(v) : ["quoted", "monthly", "amount"].includes(field) ? money(v) : field === "paid_on" ? day(v) : v;
   const diffs = d => h("ul", { class: "diffs" }, Object.entries(d).map(([f, [from, to]]) => h("li", {}, `${label[f]}: from ${show(f, from)} to ${show(f, to)}`)));
+  const word = (set, key) => set[key] || "unknown";
   const told = ({ kind, detail: d, actor_id }) => {
     const by = actor_id ? who(actor_id) : "someone in the database", By = by[0].toUpperCase() + by.slice(1);
     const p = (text, ...more) => [h("p", { class: "typed" }, `${By} ${text}`), ...more];
@@ -140,12 +142,12 @@ export const clientScreen = (page, me, [id, tab]) => {
       case "created": return p(d.for ? `added this client for ${who(d.for)}` : "added this client");
       case "edited": return p("changed the details", diffs(d));
       case "notes_edited": return p("wrote in the notes");
-      case "stage": return p(`moved them from ${STAGES[d.from]} to ${STAGES[d.to]}`);
+      case "stage": return p(`moved them from ${word(STAGES, d.from)} to ${word(STAGES, d.to)}`);
       case "reassigned": return p(`passed them from ${who(d.from)} to ${who(d.to)}`);
-      case "tech_status": return p(`set tech work to ${TECH[d.to]}. It was ${TECH[d.from]}`);
+      case "tech_status": return p(`set tech work to ${word(TECH, d.to)}. It was ${word(TECH, d.from)}`);
       case "tech_note": return p("added a tech note");
       case "tech_note_edited": return p("changed a tech note", diffs(d));
-      case "tech_note_removed": return p(`removed a tech note that said: ${d.body}`);
+      case "tech_note_removed": return p(`removed a tech note that said: ${d.body || "nothing"}`);
       case "money_edited": return p("changed the amounts", diffs(d));
       case "payment": return p(`recorded a payment of ${money(d.amount)}, dated ${day(d.paid_on)}`);
       case "payment_edited": return p("changed a payment", diffs(d));

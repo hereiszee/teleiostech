@@ -3,7 +3,7 @@ import * as db from "./db.js";
 import { h, draftsFor, settle, fail, broken, waiting } from "./ui.js";
 import { listScreen, addScreen, store } from "./clients.js";
 import { clientScreen } from "./client.js";
-import { teamScreen, accountScreen, ME } from "./team.js";
+import { teamScreen, accountScreen, forget, signingOut, ME } from "./team.js";
 import { signInScreen, waitingScreen, iphone } from "./signin.js";
 
 const view = document.getElementById("view"), bar = document.getElementById("bar"), offline = document.getElementById("offline");
@@ -16,7 +16,7 @@ const screens = {
   team: { name: "team", show: teamScreen, only: "owner" },
   account: { name: "account", show: accountScreen }
 };
-const blank = (...kids) => { const page = h("div", { class: "page" }, ...kids); view.replaceChildren(page); refresh = null; return page; };
+const blank = (...kids) => { document.querySelectorAll("dialog").forEach(d => d.close()); const page = h("div", { class: "page" }, ...kids); view.replaceChildren(page); refresh = null; return page; };
 
 const route = () => {
   if (!me) return;
@@ -26,7 +26,6 @@ const route = () => {
   settle();
   if (at === "" && name !== "") store.scroll = scrollY;
   const sameClient = name === "client" && at === rest[0];
-  document.querySelectorAll("dialog").forEach(d => d.close());
   document.title = `${screen.name} | Teleios`;
   for (const a of bar.querySelectorAll("a[href^='#']")) a.toggleAttribute("aria-current", a.getAttribute("href") === "#/" + (allowed ? name : ""));
   const page = blank();
@@ -38,32 +37,41 @@ const route = () => {
 };
 
 const enter = async () => {
-  const { data } = await db.auth.getSession();
-  const session = data?.session;
-  // No signal and an old login: the phone still knows who this is, so let them write things down.
-  if (!session && !(localStorage.getItem(db.SESSION) && !navigator.onLine)) { leave(); return; }
+  const { data, error } = await db.auth.getSession();
+  db.tidy(true);
+  const session = data?.session, known = JSON.parse(localStorage.getItem(ME) || "null");
+  // An old login that could not be renewed for lack of signal has not ended: the phone still knows
+  // who this is, so let them write things down. Any other missing login has ended.
+  const unsure = !session && localStorage.getItem(db.SESSION) && (!navigator.onLine || error?.name === "AuthRetryableFetchError");
+  if (!session && !unsure) return leave();
+  if (session && known && known.id !== session.user.id) forget();
   try {
-    if (!session) throw Object.assign(new Error("You’re offline."), { offline: true });
+    if (!session) throw Object.assign(new Error(navigator.onLine ? "Couldn’t reach the server. Check your signal and try again." : "You’re offline."), { offline: true });
     me = await db.me(session.user.id);
-    localStorage.setItem(ME, JSON.stringify(me));
   } catch (e) {
-    const known = JSON.parse(localStorage.getItem(ME) || "null");
+    if (e.ended) return end();
     if (!e.offline || !known || session && known.id !== session.user.id) { bar.hidden = true; return void blank(broken(e, enter)); }
     me = known;
   }
+  db.arrived.error = db.arrived.code = null;
   draftsFor(me.id);
   const ready = me.active && me.role !== "pending";
+  if (ready) localStorage.setItem(ME, JSON.stringify(me)); else forget();
   bar.hidden = !ready;
   if (!ready) { store.list = null; document.title = "Teleios"; return void waitingScreen(blank(), me, enter); }
   bar.querySelector("[href='#/team']").hidden = me.role !== "owner";
-  if (["invite", "recovery"].includes(db.arrived.type) && !location.hash.startsWith("#/")) history.replaceState(null, "", "#/account");
   route(); hint();
 };
+// Every way a login can end comes through here, and leaves nothing about the person on the device.
 const leave = () => {
+  forget(); localStorage.removeItem(db.SESSION);
   me = null; at = null; store.list = null; bar.hidden = true;
   document.title = "Log in | Teleios";
   signInScreen(blank());
 };
+
+const LOGGED_OUT = "You’ve been logged out. Log in again to carry on.";
+const end = async () => { me = null; await db.auth.signOut({ scope: "local" }).catch(() => {}); leave(); fail(LOGGED_OUT); };
 
 // iPhones have no install button, so say how, once.
 const hint = () => {
@@ -83,10 +91,10 @@ else {
   blank(waiting());
   db.auth.onAuthStateChange((event, session) => {
     // The library must not be called from inside this callback, so step out of it first.
-    if (event === "SIGNED_OUT" && me && localStorage.getItem(ME)) setTimeout(() => { leave(); fail("You’ve been logged out. Log in again to carry on."); });
+    if (event === "SIGNED_OUT" && !signingOut()) setTimeout(() => { if (me) { leave(); fail(LOGGED_OUT); } });
     if (event === "SIGNED_IN" && session.user.id !== me?.id) setTimeout(enter);
   });
-  addEventListener("hashchange", route);
+  addEventListener("hashchange", () => { db.tidy(); route(); });
   // Coming back to the app: see what has changed, including your own access.
   let seen = Date.now();
   document.addEventListener("visibilitychange", async () => {
@@ -96,7 +104,7 @@ else {
       const now = await db.me(me.id);
       if (now.role !== me.role || now.active !== me.active) return enter();
       refresh?.();
-    } catch { /* the next thing they press will say what is wrong */ }
+    } catch (e) { if (e.ended) end(); /* otherwise the next thing they press will say what is wrong */ }
   });
   enter();
 }

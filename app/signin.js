@@ -30,8 +30,8 @@ export const signInScreen = page => {
     const h1 = h("h1", { tabindex: -1 }, "check your email");
     wrong("");
     page.replaceChildren();
-    put(page, h1, h("p", {}, `We sent a link to ${to}. It works for an hour, once.`),
-      iphone && installed && h("p", {}, "On an iPhone the link opens in Safari, not in this app. If the email has a code, type it here. If it doesn’t, go back and use your password."),
+    put(page, h1, h("p", {}, `We sent a link to ${to}. It works once, within an hour, and only in this browser.`),
+      iphone && installed && h("p", {}, "On an iPhone the link opens in Safari, which can’t log this app in. If the email has a code, type it here. If it doesn’t, go back and use your password."),
       h("form", { novalidate: true, onsubmit: e => {
         e.preventDefault(); const token = code.value.replace(/\D/g, "");
         if (!token) { wrong("Type the numbers from the email."); return code.focus(); }
@@ -49,7 +49,10 @@ export const signInScreen = page => {
     } }, h("div", { class: "field" }, h("label", { for: "email" }, "email"), email), h("div", { class: "field" }, h("label", { for: "password" }, "password"), password), err,
       h("div", { class: "row" }, go, link)),
     h("p", { class: "aside" }, "For the Teleios Tech team. Forgotten your password? Ask for a link, then set a new one under account."));
-  if (db.arrived.error) wrong(db.arrived.error_code === "otp_expired" ? "That link has expired or was already used. Ask for a new one." : "That link didn’t work. Ask for a new one.");
+  const { error, code } = db.arrived;
+  if (error) wrong(error === "otp_expired" ? "That link has expired or was already used. Ask for a new one." : "That link didn’t work. Ask for a new one.");
+  else if (code) wrong("That link only works in the browser you asked for it from. Ask for a new one here, or use your password.");
+  db.arrived.error = db.arrived.code = null;
 };
 
 export const waitingScreen = (page, me, again) => {

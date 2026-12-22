@@ -1,8 +1,8 @@
 -- Teleios Tech CRM: the whole database, in one file.
 --
 -- Paste all of it into the Supabase SQL editor and press Run. It is safe to run again:
--- it only adds what is missing and never removes data.
--- The last block, marked OWNERS, is the only part you need to edit.
+-- it only adds what is missing, never removes data and never gives anyone a role.
+-- The first owners are made by owners.sql, once.
 --
 -- How access works
 --   Every table has row level security on and starts with no permissions at all.
@@ -82,8 +82,8 @@ create table if not exists public.tech_notes (
 -- Money has its own tables, so hiding it from the tech role is a matter of rows, not columns.
 create table if not exists public.client_money (
   client_id      uuid primary key references public.clients (id) on delete cascade,
-  quoted         numeric(12,2) check (quoted >= 0),
-  monthly        numeric(12,2) check (monthly >= 0),
+  quoted         numeric(12,2),
+  monthly        numeric(12,2),
   commission_pct numeric(5,2)  check (commission_pct between 0 and 100),
   updated_at     timestamptz not null default now()
 );
@@ -91,8 +91,8 @@ create table if not exists public.client_money (
 create table if not exists public.payments (
   id          uuid primary key default gen_random_uuid(),
   client_id   uuid not null references public.clients (id) on delete cascade,
-  amount      numeric(12,2) not null check (amount > 0),
-  paid_on     date not null default current_date check (paid_on >= date '2000-01-01'),
+  amount      numeric(12,2) not null,
+  paid_on     date not null default current_date,
   note        text not null default '' check (char_length(note) <= 500),
   recorded_by uuid not null references public.profiles (id),
   created_at  timestamptz not null default now(),
@@ -110,6 +110,18 @@ create table if not exists public.activity (
   detail    jsonb not null default '{}',
   at        timestamptz not null default now()
 );
+
+-- 'NaN' counts as larger than every number and 'infinity' is a valid date, so both need an upper limit.
+alter table public.client_money
+  drop constraint if exists client_money_quoted_check,
+  drop constraint if exists client_money_monthly_check,
+  add constraint client_money_quoted_check  check (quoted  >= 0 and quoted  < 'Infinity'),
+  add constraint client_money_monthly_check check (monthly >= 0 and monthly < 'Infinity');
+alter table public.payments
+  drop constraint if exists payments_amount_check,
+  drop constraint if exists payments_paid_on_check,
+  add constraint payments_amount_check  check (amount > 0 and amount < 'Infinity'),
+  add constraint payments_paid_on_check check (paid_on between date '2000-01-01' and date '2100-01-01');
 
 create index if not exists clients_updated     on public.clients (updated_at desc);
 create index if not exists clients_created_by  on public.clients (created_by);
@@ -146,12 +158,42 @@ language sql stable security definer set search_path = '' as $$
   )
 $$;
 
+create or replace function private.people_on_my_clients() returns setof uuid
+language sql stable security definer set search_path = '' as $$
+  with mine as (select id, assigned_to, created_by from public.clients where assigned_to = (select auth.uid())),
+  lines as (select a.actor_id, a.kind, a.detail from public.activity a join mine on a.client_id = mine.id)
+  select auth.uid()
+  union select assigned_to from mine
+  union select created_by from mine
+  union select n.author_id from public.tech_notes n join mine on n.client_id = mine.id
+  union select p.recorded_by from public.payments p join mine on p.client_id = mine.id
+  union select actor_id from lines
+  -- "passed them from one person to another", "added this client for"
+  union select (detail ->> k)::uuid from lines, unnest(array['from','to','for']) k where kind in ('created','reassigned')
+$$;
+
 -- Names for "added by" and "note from". Names only: emails and roles stay with owners.
+-- Sales get their own name and those that appear on their own clients, history included.
 create or replace function public.people() returns table (id uuid, full_name text)
 language sql stable security definer set search_path = '' as $$
   select p.id, p.full_name from public.profiles p
-  where p.role <> 'pending' and private.my_role() in ('owner','sales','tech')
+  where p.role <> 'pending' and (
+    (select private.my_role()) in ('owner','tech')
+    or (select private.my_role()) = 'sales' and p.id in (select private.people_on_my_clients()))
 $$;
+
+-- The API can be asked to guess a table's size ("Prefer: count=planned"), and the guess comes from
+-- the planner, which knows about rows the caller may not see. The planner has to work out this
+-- function's value to make that guess, and here it finds out that it may not. A pre-request function
+-- cannot do this job: it is shown only the last Prefer header, and the API obeys them all.
+create or replace function private.not_guessing() returns uuid
+language plpgsql stable set search_path = '' as $$
+begin
+  if current_query() ~* '^\s*explain' then
+    raise sqlstate 'PT400' using message = 'Only exact counts are available.';
+  end if;
+  return null;
+end $$;
 
 -- 4. STAMPS AND GUARDS ------------------------------------------------------------------------
 
@@ -201,6 +243,13 @@ begin
   if not exists (select 1 from public.profiles where role = 'owner' and active and id <> leaving) then
     raise exception 'There has to be at least one owner.' using errcode = 'P0001';
   end if;
+end $$;
+
+create or replace function private.guard_profile_delete() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if old.role = 'owner' and old.active then perform private.keep_one_owner(old.id); end if;
+  return old;
 end $$;
 
 create or replace function private.guard_client() returns trigger
@@ -317,6 +366,7 @@ begin
 end $$;
 
 -- Everything hanging off a client: write the history line and move the client up the list.
+-- Money does not move it: tech can see when a client last changed, and could tell a payment came in.
 create or replace function private.log_child() returns trigger
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -359,7 +409,7 @@ begin
     end if;
   end case;
   perform private.log(cid, area, kind, info);
-  update public.clients set updated_at = now() where id = cid;
+  if area <> 'money' then update public.clients set updated_at = now() where id = cid; end if;
   return null;
 end $$;
 
@@ -370,6 +420,7 @@ create or replace trigger crm_user_email after update of email on auth.users for
   when (old.email is distinct from new.email) execute function private.on_auth_user();
 
 create or replace trigger guard before update on public.profiles               for each row execute function private.guard_profile();
+create or replace trigger guard_delete before delete on public.profiles        for each row execute function private.guard_profile_delete();
 create or replace trigger guard before insert or update on public.clients      for each row execute function private.guard_client();
 create or replace trigger stamp before insert or update on public.tech_notes   for each row execute function private.stamp_tech_note();
 create or replace trigger stamp before insert or update on public.payments     for each row execute function private.stamp_payment();
@@ -432,7 +483,7 @@ alter default privileges in schema public revoke all on tables from anon;
 alter default privileges in schema public revoke all on sequences from anon;
 
 grant execute on function private.my_role(), private.is_my_client(uuid), private.can_hold_clients(uuid),
-  private.keep_one_owner(uuid) to authenticated, service_role;
+  private.keep_one_owner(uuid), private.not_guessing() to authenticated, service_role;
 grant execute on function public.people(), public.add_client(uuid,text,text,text,text,public.service_kind[],text,uuid),
   public.save_client(uuid,text,text,text,text,public.service_kind[],text) to authenticated;
 
@@ -465,6 +516,17 @@ begin
   for p in select policyname, tablename from pg_policies where schemaname = 'public' and tablename in
     ('profiles','clients','client_notes','client_tech','tech_notes','client_money','payments','activity')
   loop execute format('drop policy %I on public.%I', p.policyname, p.tablename); end loop;
+end $$;
+
+-- Every table: no guessed row counts. The comparison is true for every row, so it hides nothing.
+do $$
+declare t text;
+begin
+  foreach t in array array['profiles','clients','client_notes','client_tech','tech_notes','client_money','payments','activity']
+  loop
+    execute format('create policy "no guessing" on public.%I as restrictive for select to authenticated using (%I is distinct from private.not_guessing())',
+      t, case when t in ('profiles','clients') then 'id' else 'client_id' end);
+  end loop;
 end $$;
 
 -- profiles: everyone can read their own row (that is how the app knows to show "waiting").
@@ -565,24 +627,3 @@ create policy "tech reads"    on public.activity for select to authenticated
   using ((select private.my_role()) = 'tech' and area <> 'money');
 
 commit;
-
-
--- ============================================================================================
--- OWNERS. EDIT THIS PART.
---
--- 1. Create the three logins first (Authentication, Users, Add user).
--- 2. Replace the three addresses below with the founders' real ones.
--- 3. Run it. The table that appears should say "owner" beside all three.
---
--- Edit it in the Supabase editor only. This file is published with the website, so do not
--- save real addresses into it.
--- ============================================================================================
-
-update public.profiles set role = 'owner', active = true
-where lower(email) in (
-  lower('founder-one@example.com'),
-  lower('founder-two@example.com'),
-  lower('founder-three@example.com')
-);
-
-select email, full_name, role, active from public.profiles order by created_at;

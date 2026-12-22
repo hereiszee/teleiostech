@@ -34,7 +34,7 @@ export const listScreen = (page, me) => {
   const draw = () => {
     title.textContent = store.list.length === 1 ? "1 client" : store.list.length ? `${store.list.length} clients` : "no clients yet";
     if (!store.list.length) return body.replaceChildren(h("div", { class: "empty" }, door("OPEN"), h("div", {},
-      h("p", {}, me.role === "sales" ? "The people you add show up here, with where each one has got to. Only you and the owners can see them." : "Everyone you talk to about work goes here, from the first message to the last payment."),
+      h("p", {}, me.role === "sales" ? "The people you add show up here, with where each one has got to. Other salespeople can’t see them." : "Everyone you talk to about work goes here, from the first message to the last payment."),
       h("a", { class: "btn main", href: "#/new" }, "add the first one"))));
     if (!rows.isConnected) body.replaceChildren(h("div", { class: "find" }, h("label", { class: "sr", for: "search" }, "Search clients"), search), stages, rows);
     fill();

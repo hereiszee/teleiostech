@@ -61,8 +61,11 @@ const person = async (key, full_name, role) => {
   return { key, id, email, full_name };
 };
 await adm("DELETE", "/rest/v1/clients?id=not.is.null");   // rubbish from earlier runs
-for (let page; (page = (await adm("GET", "/auth/v1/admin/users?per_page=200")).users).length;) await Promise.all(page.map(u => adm("DELETE", `/auth/v1/admin/users/${u.id}`)));
 const [owner, sales, other, tech, pending] = await Promise.all([person("maya", "Maya Okafor", "owner"), person("sam", "Sam Reid", "sales"), person("bola", "Bola Finch", "sales"), person("tariq", "Tariq Nassar", "tech"), person("nina", "Nina Holt", "pending")]);
+
+// The last owner's login cannot be deleted, so earlier people go only once the new ones are in.
+const ours = [owner, sales, other, tech, pending].map(p => p.id);
+for (let page; (page = (await adm("GET", "/auth/v1/admin/users?per_page=200")).users.filter(u => !ours.includes(u.id))).length;) await Promise.all(page.map(u => adm("DELETE", `/auth/v1/admin/users/${u.id}`)));
 
 const results = []; let current = "";
 const ok = (what, pass) => { results.push([!!pass, `${current}: ${what}`]); console.log(`${pass ? "pass" : "FAIL"}  ${current}: ${what}`); };
@@ -159,6 +162,7 @@ const asSales = async () => {
   await p.goto(`${SITE}/app/#/client/${id}`); await h1(p, "not here"); ok("the address of someone else’s client shows nothing", !(await p.locator("main").innerText()).includes("Priya")); await shot(p, "phone-23-not-yours");
   await p.click("nav >> text=account"); await h1(p, "account"); await shot(p, "phone-24-account");
   await p.fill("[name=name]", "Samuel Reid"); await btn(p, "save name").click(); await told(p, "Name saved"); ok("changes own name", true);
+  await p.fill("[name=password]", "ninechars"); await btn(p, "set password").click(); await p.locator(".problem:visible", { hasText: "at least 10" }).waitFor(); ok("a password under 10 characters is refused", true);
   await p.fill("[name=password]", password + "x"); await btn(p, "set password").click(); await told(p, "Password set"); ok("changes own password", true);
   await btn(p, "sign out").click(); await h1(p, "Teleios Tech"); ok("signs out, nothing left on the phone", await p.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("teleios-crm")).length) === 0);
 };
@@ -221,7 +225,61 @@ const byEmail = async () => {
   const q = await open("phone"); q.expectTrouble = true; await q.goto(url); await q.locator(".err", { hasText: "expired or was already used" }).waitFor(); ok("a used link is explained", true);
   await fetch(`${env.MAILPIT_URL}/api/v1/messages`, { method: "DELETE" }); await q.waitForTimeout(1100);
   await q.fill("#email", other.email); await btn(q, "email me a link instead").click(); await h1(q, "check your email");
-  const m2 = await mail(); await q.goto(m2.HTML.match(/href="([^"]+)"/)[1].replace(/&amp;/g, "&").replace(env.API_URL, PROJECT)); await h1(q, "client"); ok("the link logs you in and lands on the app", q.url().startsWith(SITE + "/app/") && !q.url().includes("token"));
+  const m2 = await mail(); await q.goto(m2.HTML.match(/href="([^"]+)"/)[1].replace(/&amp;/g, "&").replace(env.API_URL, PROJECT)); await h1(q, "client"); ok("the link logs you in and lands on the app", q.url().startsWith(SITE + "/app/") && !/token|code/.test(q.url()));
+  // the same kind of link, opened somewhere that did not ask for it
+  await fetch(`${env.MAILPIT_URL}/api/v1/messages`, { method: "DELETE" }); await q.waitForTimeout(1100);
+  const r = await open("phone"); await r.fill("#email", other.email); await btn(r, "email me a link instead").click(); await h1(r, "check your email"); const m3 = await mail();
+  const s = await open("phone"); await s.goto(m3.HTML.match(/href="([^"]+)"/)[1].replace(/&amp;/g, "&").replace(env.API_URL, PROJECT)); await s.locator(".err", { hasText: "browser you asked for it from" }).waitFor({ timeout: 4000 }).then(() => ok("a link opened in another browser logs nobody in, and says why", !s.url().includes("code")), () => ok("a link opened in another browser logs nobody in, and says why", false));
+};
+
+// === somebody else's login in the address ===
+const tokenFor = async who => (await (await fetch(env.API_URL + "/auth/v1/token?grant_type=password", { method: "POST", headers: { apikey: env.PUBLISHABLE_KEY, "Content-Type": "application/json" }, body: JSON.stringify({ email: who.email, password }) })).json());
+const planted = async () => {
+  current = "planted link"; const t = await tokenFor(owner), bag = `access_token=${t.access_token}&refresh_token=${t.refresh_token}&expires_in=3600&token_type=bearer&type=magiclink`;
+  const whoIs = async p => { await p.waitForTimeout(900); const s = await p.evaluate(() => JSON.parse(localStorage.getItem("teleios-crm") || "null")?.user.email); return [s, /token/.test(p.url())]; };
+  for (const [name, address] of [["after the #", "#" + bag], ["after the ?", "?" + bag], ["behind a screen", "#/new&" + bag]]) {
+    const p = await open("phone"); await login(p, tech); await h1(p, "client");
+    const q = await p.context().newPage(); await q.goto(SITE + "/app/" + address); const [email, left] = await whoIs(q);
+    ok(`a login ${name} does not replace yours, and is wiped from the address`, email === tech.email && !left);
+    if (name === "after the #") { await p.evaluate(b => { location.hash = b; }, bag); const [e2, l2] = await whoIs(p); ok("nor does one added while the app is open", e2 === tech.email && !l2); }
+    await p.context().close();
+  }
+  const n = await open("phone"); await n.goto("about:blank"); await n.goto(SITE + "/app/#" + bag); const [email, left] = await whoIs(n); ok("nor does one log in a phone nobody is using", !email && !left && await n.locator("#email").isVisible());
+};
+
+// === one bad row must not take the screen down ===
+const badRows = async () => {
+  current = "bad rows"; const p = await open("phone"); await login(p, owner); await h1(p, "client");
+  const id = (await adm("GET", "/rest/v1/clients?name=eq.Priya%20Raman&select=id"))[0].id;
+  await p.route(/rest\/v1\/clients\?.*payments/, async r => { const a = await r.fetch(), d = await a.json(), c = d[0] || d;
+    Object.assign(c.payments[0], { amount: "NaN", paid_on: "infinity" }); Object.assign(c.client_money, { quoted: "NaN", monthly: "NaN", commission_pct: "NaN" }); await r.fulfill({ response: a, json: d }); });
+  await p.route(/rest\/v1\/activity/, async r => { const a = await r.fetch(), d = await a.json(); const like = { ...d[0], actor_id: owner.id };
+    d.unshift({ ...like, kind: "payment", detail: { amount: "NaN", paid_on: "infinity" } }, { ...like, kind: "money_edited", detail: { quoted: ["NaN", 5], commission_pct: [null, "NaN"] } }, { ...like, kind: "payment_edited", detail: { paid_on: ["-infinity", "junk"] } }, { ...like, kind: "edited", detail: null }, { ...like, at: "infinity", kind: "stage", detail: {} }); await r.fulfill({ response: a, json: d }); });
+  const clean = async () => !/NaN|undefined|Invalid|infinity/i.test(await p.locator("main").innerText());
+  await p.goto(`${SITE}/app/#/client/${id}/money`); await p.locator(".log li").first().waitFor({ timeout: 3000 }).catch(() => {});
+  ok("the money tab shows the good payments, and leaves the bad one out of the total", await p.locator(".log li").count() === 3 && /£\d/.test(await p.locator(".sum").innerText().catch(() => "")) && await clean()); await shot(p, "phone-70-bad-money");
+  ok("the bad payment can still be removed", await p.locator(".log li").first().getByRole("button", { name: /remove/ }).count() === 1);
+  await p.goto(`${SITE}/app/#/client/${id}/history`); await p.locator(".log li").nth(5).waitFor({ timeout: 3000 }).catch(() => {});
+  ok("the history tab shows every line", await p.locator(".log > li").count() > 8 && await clean()); await shot(p, "phone-71-bad-history"); await p.context().close();
+};
+
+// === every way a login can end leaves nothing behind ===
+const endings = async () => {
+  current = "login ends"; const leaver = await person("leaver", "Lee Vernon", "sales");
+  const left = p => p.evaluate(() => Object.keys(localStorage).filter(k => /^teleios-crm(-me|-draft:.*)$/.test(k)));
+  const typed = async () => { const p = await open("phone"); await login(p, leaver); await h1(p, "no clients yet"); await p.click("nav >> text=add client"); await p.fill("[name=name]", "Secret Lead"); if ((await left(p)).length !== 2) throw new Error("nothing was kept to begin with"); p.expectTrouble = true; return p; };
+  const expire = p => p.evaluate(() => { const s = JSON.parse(localStorage.getItem("teleios-crm")); s.expires_at = 1; localStorage.setItem("teleios-crm", JSON.stringify(s)); });
+  const revoke = async p => { const t = await p.evaluate(() => JSON.parse(localStorage.getItem("teleios-crm")).access_token); await fetch(env.API_URL + "/auth/v1/logout?scope=global", { method: "POST", headers: { apikey: env.PUBLISHABLE_KEY, Authorization: `Bearer ${t}` } }); };
+  const gone = async (p, what) => { const k = await left(p); ok(`${what}: nothing left on the phone${k.length ? " (" + k + ")" : ""}`, !k.length); await p.context().close(); };
+  let p = await typed(); await expire(p); await p.route("**/auth/v1/token*", r => r.abort()); await p.reload(); await p.waitForTimeout(2500); ok("a login that needs renewing with no way through is not an ending: typing is kept", (await left(p)).length === 2); await p.unrouteAll();
+  await p.reload(); await h1(p, "add a client"); ok("and it carries on once there is", await p.inputValue("[name=name]") === "Secret Lead"); await p.context().close();
+  p = await typed(); await revoke(p); await expire(p); await p.reload(); await h1(p, "Teleios Tech"); await p.waitForTimeout(300); await gone(p, "ended elsewhere, found on opening");
+  p = await typed(); await revoke(p); await expire(p); await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true }))); await h1(p, "Teleios Tech"); await p.waitForTimeout(300); await gone(p, "ended elsewhere, found while open");
+  p = await typed(); const tab = await p.context().newPage(); await tab.goto(SITE + "/app/#/account"); await h1(tab, "account"); await btn(tab, "sign out").click(); await h1(tab, "Teleios Tech"); await p.waitForTimeout(500);
+  ok("signing out in one tab closes the other", await p.locator("#email").isVisible()); await gone(p, "signed out in another tab");
+  p = await typed(); await adm("PATCH", `/rest/v1/profiles?id=eq.${leaver.id}`, { active: false }); await p.reload(); await h1(p, "switched off"); await gone(p, "switched off");
+  await adm("PATCH", `/rest/v1/profiles?id=eq.${leaver.id}`, { active: true });
+  p = await typed(); await adm("DELETE", `/auth/v1/admin/users/${leaver.id}`); await p.reload(); await p.waitForTimeout(1200); ok("a deleted login lands on the log in screen", await p.locator("#email").isVisible()); await gone(p, "login deleted");
 };
 
 // === desktop ===
@@ -257,7 +315,7 @@ const installed = async () => {
 };
 
 try {
-  const o = await asOwner(); await asSales(); await seed(); await asTech(); await asPending(o); await asSalesAfter(); await byEmail(); await onDesk(); await installed();
+  const o = await asOwner(); await asSales(); await seed(); await asTech(); await asPending(o); await asSalesAfter(); await byEmail(); await planted(); await badRows(); await endings(); await onDesk(); await installed();
 } catch (e) {
   ok(`stopped: ${e.message.split("\n").slice(0, 4).join(" ")} ${(e.stack || "").match(/ui\.mjs:\d+:\d+/g)?.[0]}`, false);
   const last = browser.contexts().at(-1)?.pages().at(-1); if (last && shots) await last.screenshot({ path: `${shots}/stopped.png` });

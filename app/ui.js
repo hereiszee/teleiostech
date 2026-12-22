@@ -29,11 +29,17 @@ export const ROLES = {
 
 const cash = new Intl.NumberFormat("en-GB", { style: "currency", currency: CURRENCY });
 const round = new Intl.NumberFormat("en-GB", { style: "currency", currency: CURRENCY, maximumFractionDigits: 0 });
-export const money = n => (Number.isInteger(+n) ? round : cash).format(n);
-export const total = list => list.reduce((sum, p) => sum + Math.round(p.amount * 100), 0) / 100;
+// The database refuses amounts and dates that make no sense. If one is there anyway, say so in
+// words and carry on, so that it can never hide the rest of the screen.
+const real = n => n != null && n !== "" && Number.isFinite(+n);
+export const money = n => real(n) ? (Number.isInteger(+n) ? round : cash).format(n) : "unknown amount";
+export const percent = n => real(n) ? +n + "%" : "unknown share";
+export const total = list => list.reduce((sum, p) => sum + (real(p.amount) ? Math.round(p.amount * 100) : 0), 0) / 100;
+export const orSo = line => { try { return line(); } catch { return h("li", {}, h("p", { class: "meta" }, "This line can’t be shown.")); } };
 const dayFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
-export const day = d => dayFormat.format(new Date(/^\d{4}-\d\d-\d\d$/.test(d) ? d + "T12:00" : d));
-export const time = d => new Date(d).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+const date = d => new Date(/^\d{4}-\d\d-\d\d$/.test(d) ? d + "T12:00" : d);
+export const day = d => isNaN(date(d)) ? "unknown date" : dayFormat.format(date(d));
+export const time = d => isNaN(date(d)) ? "unknown time" : date(d).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 export const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 export const newId = () => crypto.randomUUID();
 

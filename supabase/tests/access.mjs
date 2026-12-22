@@ -5,6 +5,9 @@
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { randomUUID as uuid } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { request } from "node:http";
+import { join } from "node:path";
 
 const dir = process.env.CRM_STACK || `${process.env.TMPDIR || tmpdir()}/teleios-crm-stack`;
 const env = Object.fromEntries(readFileSync(`${dir}/env`, "utf8").trim().split("\n").map(l => {
@@ -28,6 +31,10 @@ const admin = { admin: true };
 const rest = (who, method, path, body, headers) => call(who, method, `/rest/v1/${path}`, body, headers);
 const must = async p => { const r = await p; if (!r.ok) throw new Error(`Set-up failed: ${r.status} ${JSON.stringify(r.data)}`); return r.data; };
 const rows = async (who, path) => { const r = await rest(who, "GET", path); return r.ok && Array.isArray(r.data) ? r.data : []; };
+
+// Straight to the database, as someone pasting into the Supabase SQL editor would.
+const sql = text => execFileSync("docker", ["exec", "-i", "supabase_db_teleios-crm-test", "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-qAt"], { input: text, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
+const file = name => readFileSync(join(import.meta.dirname, "..", name), "utf8");
 
 // --- people ---
 const run = Date.now().toString(36), password = "correct horse " + run;
@@ -167,9 +174,25 @@ await check("Pending, switched-off and anonymous people get no names", async () 
   for (const who of [pending, off, anon]) { const r = await rest(who, "POST", "rpc/people", {}); if (r.ok && r.data.length) return r; }
   return true;
 });
-await check("Sales gets colleagues' names, never emails or roles", async () => {
-  const list = await must(rest(salesA, "POST", "rpc/people", {}));
-  return list.length > 3 && list.every(p => Object.keys(p).join() === "id,full_name");
+await check("Sales gets the names on their own clients and nobody else's, never emails or roles", async () => {
+  // A salesperson of their own, so that the other tests running on sales A do not add names.
+  const p = await person("quiet", "sales"), names = async () => (await must(rest(p, "POST", "rpc/people", {})));
+  const same = async (...who) => { const got = (await names()).map(x => x.id).sort().join(), want = who.map(x => x.id).sort().join(); return got === want || `${got} instead of ${want}`; };
+  if ((await same(p)) !== true) return `with no clients: ${await same(p)}`;
+  const mine = await newClient(p), given = await newClient(salesB), theirs = await newClient(salesB);
+  await must(rest(tech2, "POST", "tech_notes", { client_id: theirs, body: "not for them" }));
+  await must(rest(tech, "POST", "tech_notes", { client_id: mine, body: "x" }));
+  if ((await same(p, tech)) !== true) return `after a tech note: ${await same(p, tech)}`;
+  // Passed on twice: added by B, held by A for a while. All three names are in the history they can read.
+  for (const to of [salesA, p]) await must(rest(owner, "PATCH", `clients?id=eq.${given}`, { assigned_to: to.id }));
+  if ((await same(p, tech, salesB, salesA, owner)) !== true) return `after being given a client: ${await same(p, tech, salesB, salesA, owner)}`;
+  await must(rest(owner, "PATCH", `clients?id=eq.${given}`, { assigned_to: salesB.id }));
+  return (await names()).every(x => Object.keys(x).join() === "id,full_name") && same(p, tech);
+});
+await check("Owners and tech get everyone's name, but not people still waiting", async () => {
+  const everyone = (await rows(admin, "profiles?role=neq.pending&select=id")).map(p => p.id);
+  for (const who of [owner, tech]) { const got = (await must(rest(who, "POST", "rpc/people", {}))).map(p => p.id); if (!everyone.every(id => got.includes(id)) || got.includes(pending.id)) return who.name; }
+  return true;
 });
 await check("Sales cannot reassign a client, or add one in someone else's name", async () => {
   const id = await newClient(salesA), other = await newClient(salesA, { p_assigned_to: salesB.id });
@@ -244,10 +267,33 @@ await check("Every action is logged with who did it", async () => {
   const want = "created:salesA notes_edited:salesA tech_note:tech money_edited:owner payment:salesA stage:salesA edited:salesA tech_status:tech";
   return log.join(" ") === want && stage.detail.from === "new_lead" && stage.detail.to === "quoted" || log;
 });
-await check("Tech updates and payments move a client up the list", async () => {
+await check("A tech update moves a client up the list", async () => {
   const id = await newClient(salesA), before = (await one(`clients?id=eq.${id}`)).updated_at;
   await must(rest(tech, "POST", "tech_notes", { client_id: id, body: "x" }));
   return (await one(`clients?id=eq.${id}`)).updated_at > before;
+});
+await check("Money leaves no trace on the client that tech could notice", async () => {
+  const { cid, pay } = await fixture(), see = async () => JSON.stringify(await rows(tech, `clients?id=eq.${cid}&select=*,xmin`)), before = await see(), id = uuid();
+  await must(rest(salesA, "POST", "payments", { id, client_id: cid, amount: 9 }));
+  await must(rest(owner, "PATCH", `payments?id=eq.${pay}`, { amount: 11 }));
+  await must(rest(owner, "DELETE", `payments?id=eq.${id}`));
+  await must(rest(salesA, "PATCH", `client_money?client_id=eq.${cid}`, { quoted: 12 }));
+  return before.length > 9 && (await see()) === before && (await rows(owner, `activity?client_id=eq.${cid}&area=eq.money`)).length === 6;
+});
+// PostgREST obeys every Prefer line but shows a pre-request function only the last one, so the guess is
+// asked for on its own, and hidden before and after a harmless line.
+await check("Nobody can ask the database to guess how many rows a table has", async () => {
+  const guess = (who, table, prefer, extra = "") => new Promise((done, no) => request(`${env.API_URL}/rest/v1/${table}?select=*${extra}`, { headers: { apikey: env.PUBLISHABLE_KEY, ...(who.token && { Authorization: `Bearer ${who.token}` }), Prefer: prefer } },
+    r => { r.resume(); done(r.statusCode >= 400 && r.statusCode < 416 && !/\/\d/.test(r.headers["content-range"] || "") || `${who.name} on ${table} with ${prefer}: ${r.statusCode} ${r.headers["content-range"]}`); }).on("error", no).end());
+  const leaks = [];
+  for (const who of [owner, salesB, tech, pending, anon]) for (const t of table)
+    for (const prefer of [["count=planned"], ["count=planned", "return=minimal"], ["return=minimal", "count=planned"]]) leaks.push(await guess(who, t, prefer));
+  leaks.push(await guess(tech, "payments", ["count=planned"], "&amount=gt.5"), await guess(tech, "clients", ["count=planned"], ",payments!inner(*)"));
+  const bad = leaks.filter(x => x !== true); return !bad.length || `${bad.length} of ${leaks.length} answered, such as ${bad.slice(0, 2).join(" and ")}`;
+});
+await check("An exact count still works, and counts only what you can see", async () => {
+  const r = await fetch(`${env.API_URL}/rest/v1/payments?select=id`, { headers: { apikey: env.PUBLISHABLE_KEY, Authorization: `Bearer ${tech.token}`, Prefer: "count=exact" } });
+  return r.headers.get("content-range") === "*/0";
 });
 await check("Switching someone off stops them at once, on the login they already have", async () => {
   const p = await person("leaver", "sales"), id = await newClient(p);
@@ -260,6 +306,22 @@ await check("Zero, negative and nameless entries are refused", async () => {
   return !(await rest(salesA, "POST", "payments", { client_id: cid, amount: 0 })).ok
     && !(await rest(salesA, "POST", "payments", { client_id: cid, amount: -5 })).ok
     && !(await rest(salesA, "POST", "clients", { name: "  " })).ok;
+});
+await check("Amounts that are not numbers and dates that are not days are refused, from sales and from owners", async () => {
+  const { cid, pay } = await fixture(), through = [];
+  const payment = [["amount", ["NaN", "Infinity", "-Infinity", -5]], ["paid_on", ["infinity", "-infinity", "1999-12-31", "2100-01-02", "0044-03-15 BC"]]];
+  for (const who of [salesA, owner]) {
+    for (const [field, values] of payment) for (const v of values) {
+      if ((await rest(who, "POST", "payments", { client_id: cid, amount: 5, [field]: v })).ok) through.push(`${who.name} payment ${field} ${v}`);
+      if (who === owner && (await rest(who, "PATCH", `payments?id=eq.${pay}`, { [field]: v })).ok) through.push(`${who.name} changing ${field} to ${v}`);
+    }
+    for (const field of ["quoted", "monthly", ...(who === owner ? ["commission_pct"] : [])]) for (const v of ["NaN", "Infinity", "-Infinity", -1])
+      if ((await rest(who, "PATCH", `client_money?client_id=eq.${cid}`, { [field]: v })).ok) through.push(`${who.name} ${field} ${v}`);
+  }
+  if (through.length) return through;
+  await must(rest(salesA, "PATCH", `client_money?client_id=eq.${cid}`, { quoted: 0, monthly: null }));
+  for (const paid_on of ["2000-01-01", "2100-01-01"]) await must(rest(salesA, "POST", "payments", { client_id: cid, amount: 0.01, paid_on }));
+  return true;
 });
 await check("An owner deleting a client takes its money, notes and history with it", async () => {
   const { cid } = await fixture();
@@ -283,6 +345,40 @@ await check("The last owner cannot step down, even when two leave at the same mo
     for (const p of [owner, owner2]) await must(rest(admin, "PATCH", `profiles?id=eq.${p.id}`, { role: "owner" }));
   }
   return true;
+});
+
+// Fewest owners first: these two need the whole team to themselves, so nothing else may be running.
+await check("The last owner's login cannot be deleted, but one of two can", async () => {
+  // Fresh logins with no clients, so that nothing but the owner rule stands in the way.
+  const solo = await person("solo", "owner"), spare = await person("spare", "owner");
+  const bosses = (await rows(admin, "profiles?role=eq.owner&active=is.true")).filter(p => ![solo.id, spare.id].includes(p.id));
+  for (const p of bosses) await must(rest(admin, "PATCH", `profiles?id=eq.${p.id}`, { role: "tech" }));
+  try {
+    if (!(await call(admin, "DELETE", `/auth/v1/admin/users/${spare.id}`)).ok) return "could not delete one of two";
+    if ((await call(admin, "DELETE", `/auth/v1/admin/users/${solo.id}`)).ok) return "deleted the last owner through the admin API";
+    if ((await rest(admin, "DELETE", `profiles?id=eq.${solo.id}`)).ok) return "deleted the last owner's profile";
+    return (await one(`profiles?id=eq.${solo.id}`))?.role === "owner" && (await call(admin, "GET", `/auth/v1/admin/users/${solo.id}`)).ok;
+  } finally { for (const p of bosses) await must(rest(admin, "PATCH", `profiles?id=eq.${p.id}`, { role: "owner" })); }
+});
+await check("Running crm.sql again gives nobody a role, and owners.sql only ever makes the first owners", async () => {
+  const founders = await Promise.all(["one", "two", "three"].map(n => call(admin, "POST", "/auth/v1/admin/users", { email: `founder-${n}@example.com`, password, email_confirm: true })));
+  const roles = async () => (await rows(admin, "profiles?email=like.founder-*@example.com&select=role")).map(p => p.role).join();
+  const refused = text => { try { sql(text); return false; } catch (e) { return String(e.stderr); } };
+  try {
+    sql(file("crm.sql"));
+    if (await roles() !== "pending,pending,pending") return `crm.sql made them ${await roles()}`;
+    const block = file("owners.sql"), real = `boss-${run}@teleios.test`, edited = block.replace(/'founder-one@example\.com'[\s\S]*?(?=\n\s*\])/, `'${real.toUpperCase()}'`);
+    if (edited === block) return "the test could not put an address in";
+    if (!/placeholder/i.test(refused(block))) return "ran with the placeholders still in";
+    if (!/placeholder/i.test(refused(edited.replace(/'BOSS/, "'founder-two@example.com', 'BOSS")))) return "ran with one placeholder left";
+    const boss = await must(call(admin, "POST", "/auth/v1/admin/users", { email: real, password, email_confirm: true }));
+    if (!/already/i.test(refused(edited)) || (await one(`profiles?id=eq.${boss.id}`)).role !== "pending") return "added an owner when there was one";
+    // With no owner at all it works. Tried inside a transaction that is thrown away.
+    const alone = body => sql(`begin; alter table public.profiles disable trigger guard; update public.profiles set role = 'tech' where role = 'owner'; alter table public.profiles enable trigger guard;\n${body}\n; select 'owners=' || string_agg(email, ',') from public.profiles where role = 'owner'; rollback;`);
+    if (!alone(edited).includes(`owners=${real}\n`)) return "did not make the first owner";
+    try { alone(edited.replace(/'BOSS/, "'NOBODY")); return "said nothing about an address with no login"; } catch (e) { if (!/no login/i.test(e.stderr)) return String(e.stderr); }
+    return true;
+  } finally { for (const f of founders) await call(admin, "DELETE", `/auth/v1/admin/users/${f.data.id}`); }
 });
 
 // --- report ---
