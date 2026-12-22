@@ -27,8 +27,9 @@ export const ROLES = {
   pending: ["no access yet", "Can log in, but sees nothing."]
 };
 
-const cash = new Intl.NumberFormat("en-GB", { style: "currency", currency: CURRENCY });
-const round = new Intl.NumberFormat("en-GB", { style: "currency", currency: CURRENCY, maximumFractionDigits: 0 });
+// narrowSymbol: "$1,200", where British formatting would otherwise say "US$1,200".
+const cash = new Intl.NumberFormat("en-GB", { style: "currency", currency: CURRENCY, currencyDisplay: "narrowSymbol" });
+const round = new Intl.NumberFormat("en-GB", { style: "currency", currency: CURRENCY, currencyDisplay: "narrowSymbol", maximumFractionDigits: 0 });
 // The database refuses amounts and dates that make no sense. If one is there anyway, say so in
 // words and carry on, so that it can never hide the rest of the screen.
 const real = n => n != null && n !== "" && Number.isFinite(+n);

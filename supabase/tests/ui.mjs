@@ -130,20 +130,20 @@ const asOwner = async () => {
   await p.unrouteAll(); p.expectTrouble = false; await p.click("#alarm button");
   await p.click(".tabs >> text=money"); await p.getByText("Nothing received yet").waitFor(); await btn(p, "set amounts").click();
   await p.fill("[name=quoted]", "1,200"); await p.fill("[name=commission_pct]", "10"); await shot(p, "phone-7-amounts"); await btn(p, "save amounts").click(); await told(p, "Amounts saved");
-  for (const [amount, note] of [["400", "Deposit"], ["99.50", ""]]) { await btn(p, "record a payment").click(); await p.fill("[name=amount]", amount); await p.fill("[name=note]", note); if (note) await shot(p, "phone-7b-payment"); await btn(p, "add payment").click(); await told(p, `£${amount} recorded`); }
+  for (const [amount, note] of [["400", "Deposit"], ["99.50", ""]]) { await btn(p, "record a payment").click(); await p.fill("[name=amount]", amount); await p.fill("[name=note]", note); if (note) await shot(p, "phone-7b-payment"); await btn(p, "add payment").click(); await told(p, `$${amount} recorded`); }
   const m = await p.locator("section").innerText();
-  ok("money adds up: received £499.50, £700.50 to come, commission £49.95", m.includes("£499.50") && m.includes("£700.50") && m.includes("£49.95")); await shot(p, "phone-8-money");
+  ok("money adds up: received $499.50, $700.50 to come, commission $49.95", m.includes("$499.50") && m.includes("$700.50") && m.includes("$49.95")); await shot(p, "phone-8-money");
   await btn(p, "record a payment").click(); await p.fill("[name=amount]", "abc"); await btn(p, "add payment").click(); await p.locator(".problem:visible").first().waitFor(); ok("a payment that isn’t a number is refused", true); await btn(p, "close").click();
   // the reply to a save is lost: pressing again must not record it twice
   p.expectTrouble = true; let lost = false;
   await p.route("**/rest/v1/payments*", async r => { if (r.request().method() === "POST" && !lost) { lost = true; await r.fetch(); await r.abort(); } else await r.fallback(); });
   await btn(p, "record a payment").click(); await p.fill("[name=amount]", "50"); await btn(p, "add payment").click(); await p.locator("dialog .err").waitFor();
-  await btn(p, "add payment").click(); await told(p, "£50 recorded"); await p.unrouteAll(); p.expectTrouble = false;
-  ok("a payment whose reply was lost is not recorded twice", (await p.locator(".sum").innerText()).includes("£549.50"));
+  await btn(p, "add payment").click(); await told(p, "$50 recorded"); await p.unrouteAll(); p.expectTrouble = false;
+  ok("a payment whose reply was lost is not recorded twice", (await p.locator(".sum").innerText()).includes("$549.50"));
   await p.click(".tabs >> text=tech"); await p.locator("button.state").click(); await btn(p, "in progress").click(); await told(p, "in progress");
   await p.fill("textarea[name=body]", "Domain moved over.\nWaiting for logo files."); await btn(p, "add note").click(); await told(p, "Note added"); await shot(p, "phone-9-tech"); ok("tech status and note saved, box is empty again", await p.inputValue("textarea[name=body]") === "" && await p.locator(".kept").count() === 0);
   await p.click(".tabs >> text=history"); await p.locator("[aria-label=history] .log li").first().waitFor(); const log = await p.locator(".log").innerText();
-  ok("history shows it all in words", ["You added this client", "moved them from new lead to quoted", "recorded a payment of £400", "changed the amounts", "added a tech note"].every(t => log.includes(t))); await shot(p, "phone-10-history");
+  ok("history shows it all in words", ["You added this client", "moved them from new lead to quoted", "recorded a payment of $400", "changed the amounts", "added a tech note"].every(t => log.includes(t))); await shot(p, "phone-10-history");
   await p.click(".tabs >> text=details"); await btn(p, "edit details").click(); await shot(p, "phone-11-edit"); await p.fill("dialog [name=business]", "Raman Dental Care"); await btn(p, "save details").click(); await told(p, "Details saved"); ok("edits details", await p.locator(".head .biz").innerText() === "Raman Dental Care");
   return p;
 };
@@ -154,8 +154,8 @@ const asSales = async () => {
   ok("does not see the owner’s client or the team link", await p.locator("a[href='#/team']").isHidden());
   await p.click("nav >> text=add client"); await p.fill("[name=name]", "Bartholomew Featherstonehaugh"); await p.fill("[name=business]", "Featherstonehaugh & Daughters Bookbinding"); await btn(p, "add client").click(); await h1(p, "Bartholomew"); await shot(p, "phone-21-long-name");
   await p.click(".tabs >> text=money"); await btn(p, "set amounts").click(); ok("is not offered the commission", await p.locator("[name=commission_pct]").count() === 0); await shot(p, "phone-21b-sales-amounts");
-  await p.fill("[name=quoted]", "300"); await btn(p, "save amounts").click(); await told(p, "Amounts saved"); ok("sets the quote on their own client", (await p.locator("section").innerText()).includes("£300"));
-  await btn(p, "record a payment").click(); await p.fill("[name=amount]", "75"); await btn(p, "add payment").click(); await told(p, "£75 recorded"); ok("cannot change a payment once recorded", await p.locator(".acts").count() === 0);
+  await p.fill("[name=quoted]", "300"); await btn(p, "save amounts").click(); await told(p, "Amounts saved"); ok("sets the quote on their own client", (await p.locator("section").innerText()).includes("$300"));
+  await btn(p, "record a payment").click(); await p.fill("[name=amount]", "75"); await btn(p, "add payment").click(); await told(p, "$75 recorded"); ok("cannot change a payment once recorded", await p.locator(".acts").count() === 0);
   await p.click(".tabs >> text=tech"); await p.locator("p.state").waitFor(); ok("reads tech work but cannot change it", await p.locator("textarea").count() === 0);
   await p.goto(SITE + "/app/#/team"); await h1(p, "1 client"); ok("typing the team address goes nowhere", true); await shot(p, "phone-22-sales-list");
   const id = (await adm("GET", "/rest/v1/clients?name=eq.Priya%20Raman&select=id"))[0].id;
@@ -182,7 +182,7 @@ const asTech = async () => {
   await p.click("text=Priya Raman"); await p.locator("button.state").waitFor(); const all = async () => (await p.locator("main").innerText()).toLowerCase();
   ok("has no money tab, no stage control", await p.locator(".tabs a").count() === 3 && await p.locator("button.stage").count() === 0); await shot(p, "phone-31-tech-client");
   await p.click(".tabs >> text=details"); await p.locator("dl").waitFor(); await shot(p, "phone-32-tech-details"); ok("reads the notes but cannot edit details", (await all()).includes("online booking") && await btn(p, "edit details").count() === 0);
-  await p.goto(p.url().replace("/details", "/money")); await p.locator("button.state").waitFor(); await p.click(".tabs >> text=history"); await p.locator(".log li").first().waitFor(); ok("finds no money anywhere, history included", !/£|payment|commission/.test(await all()));
+  await p.goto(p.url().replace("/details", "/money")); await p.locator("button.state").waitFor(); await p.click(".tabs >> text=history"); await p.locator(".log li").first().waitFor(); ok("finds no money anywhere, history included", !/\$|payment|commission/.test(await all()));
   await p.click(".tabs >> text=tech"); await p.locator("button.state").click(); await btn(p, "done").click(); await told(p, "Tech work is done"); ok("changes tech status", true);
   await p.fill("textarea", "Site is live."); await btn(p, "add note").click(); await told(p, "Note added"); ok("can change own note only", await p.locator(".acts").count() === 1);
   await btn(p, "change").click(); await p.fill("dialog textarea", "Site is live. Password in the vault."); await btn(p, "save note").click(); await told(p, "Note saved"); ok("edits own note", await p.getByText("in the vault").count() === 1);
@@ -257,7 +257,7 @@ const badRows = async () => {
     d.unshift({ ...like, kind: "payment", detail: { amount: "NaN", paid_on: "infinity" } }, { ...like, kind: "money_edited", detail: { quoted: ["NaN", 5], commission_pct: [null, "NaN"] } }, { ...like, kind: "payment_edited", detail: { paid_on: ["-infinity", "junk"] } }, { ...like, kind: "edited", detail: null }, { ...like, at: "infinity", kind: "stage", detail: {} }); await r.fulfill({ response: a, json: d }); });
   const clean = async () => !/NaN|undefined|Invalid|infinity/i.test(await p.locator("main").innerText());
   await p.goto(`${SITE}/app/#/client/${id}/money`); await p.locator(".log li").first().waitFor({ timeout: 3000 }).catch(() => {});
-  ok("the money tab shows the good payments, and leaves the bad one out of the total", await p.locator(".log li").count() === 3 && /£\d/.test(await p.locator(".sum").innerText().catch(() => "")) && await clean()); await shot(p, "phone-70-bad-money");
+  ok("the money tab shows the good payments, and leaves the bad one out of the total", await p.locator(".log li").count() === 3 && /\$\d/.test(await p.locator(".sum").innerText().catch(() => "")) && await clean()); await shot(p, "phone-70-bad-money");
   ok("the bad payment can still be removed", await p.locator(".log li").first().getByRole("button", { name: /remove/ }).count() === 1);
   await p.goto(`${SITE}/app/#/client/${id}/history`); await p.locator(".log li").nth(5).waitFor({ timeout: 3000 }).catch(() => {});
   ok("the history tab shows every line", await p.locator(".log > li").count() > 8 && await clean()); await shot(p, "phone-71-bad-history"); await p.context().close();
