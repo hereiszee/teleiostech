@@ -83,88 +83,97 @@ const shot = async (page, name) => {
   await page.waitForTimeout(120);
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   if (wide > 0) ok(`${name} does not scroll sideways`, false);
-  // Everything that can be pressed is at least 44 by 44, counting a label with its checkbox.
-  const small = await page.evaluate(() => [...document.querySelectorAll("a,button,input,textarea")].filter(e => e.offsetParent && !e.closest("[aria-hidden]")).map(e => [e, (e.type === "checkbox" ? e.closest("label") : e).getBoundingClientRect()]).filter(([, r]) => r.width && (r.height < 43.5 || r.width < 43.5)).map(([e, r]) => `${e.textContent.trim() || e.name} ${Math.round(r.width)}x${Math.round(r.height)}`));
+  // Everything that can be pressed is at least 44 by 44 on a phone and 32 high on a computer, counting a label with its checkbox.
+  const least = page.viewportSize().width > 780 ? 31.5 : 43.5, small = await page.evaluate(least => [...document.querySelectorAll("a,button,input,textarea,select")].filter(e => e.offsetParent && !e.closest("[aria-hidden]")).map(e => [e, (e.type === "checkbox" ? e.closest("label") : e).getBoundingClientRect()]).filter(([, r]) => r.width && (r.height < least || r.width < least)).map(([e, r]) => `${e.textContent.trim() || e.name} ${Math.round(r.width)}x${Math.round(r.height)}`), least);
   const junk = (await page.locator("body").innerText()).match(/\b(undefined|null|false|NaN|\[object)\b/); if (junk) ok(`${name} has no stray "${junk[0]}"`, false);
-  if (small.length) ok(`${name} has 44px targets (${small.join("; ")})`, false);
+  if (small.length) ok(`${name} has big enough targets (${small.join("; ")})`, false);
   if (shots) await page.screenshot({ path: `${shots}/${name}.png` });
 };
 const login = async (page, who) => {
   await page.fill("#email", who.email); await page.fill("#password", password);
-  await page.click("button:has-text('log in')");
+  await page.click("form button.main");
 };
 const h1 = (page, text) => page.locator("h1", { hasText: text }).waitFor();
 const told = (page, text) => page.locator("#notice", { hasText: text }).waitFor();
 const btn = (page, name) => page.getByRole("button", { name, exact: true });
+const choose = (page, label, option) => page.getByLabel(label, { exact: true }).selectOption({ label: option });
+const shows = (page, label) => page.getByLabel(label, { exact: true }).evaluate(s => s.selectedOptions[0].textContent);
+const part = (page, name) => page.locator(`section[aria-labelledby=s-${name}]`);
+const focused = page => page.evaluate(() => document.activeElement.textContent.trim() || document.activeElement.name);
 
 // === the owner on a phone: the whole life of a client ===
 const asOwner = async () => {
   current = "owner, phone";
-  const p = await open("phone"); await h1(p, "Teleios Tech"); await shot(p, "phone-1-sign-in");
+  const p = await open("phone"); await h1(p, "Log in to Teleios"); await shot(p, "phone-1-sign-in");
   p.expectTrouble = true;
-  await p.fill("#email", owner.email); await p.fill("#password", "wrong"); await p.click("button:has-text('log in')");
+  await p.fill("#email", owner.email); await p.fill("#password", "wrong"); await p.click("form button.main");
   await p.locator(".err", { hasText: "don’t match" }).waitFor(); ok("a wrong password is explained", true); await shot(p, "phone-1b-sign-in-wrong");
   p.expectTrouble = false;
-  await login(p, owner); await h1(p, "no clients yet"); await shot(p, "phone-2-empty"); ok("logs in with a password", true);
-  await p.click("text=add the first one"); await h1(p, "add a client"); await shot(p, "phone-3-add"); await p.locator("[name=notes]").scrollIntoViewIfNeeded(); await shot(p, "phone-3c-add-notes");
-  await btn(p, "add client").click(); await p.locator(".problem:visible", { hasText: "Who is it?" }).waitFor(); ok("an empty form says what is missing", true);
+  await login(p, owner); await p.getByText("No clients yet").waitFor(); await shot(p, "phone-2-empty"); ok("logs in with a password", true);
+  ok("uses the phone's own type and loads no fonts", await p.evaluate(() => document.fonts.size === 0 && !performance.getEntriesByType("resource").some(e => /woff/.test(e.name)) && getComputedStyle(document.body).fontFamily.startsWith("system-ui")));
+  await p.click("main .btn.main"); await h1(p, "Add client"); await shot(p, "phone-3-add");
+  await btn(p, "Add client").click(); await p.locator(".problem:visible", { hasText: "Who is it?" }).waitFor(); ok("an empty form says what is missing", true);
   await p.fill("[name=name]", "Priya Raman"); await p.fill("[name=business]", "Raman Dental"); await p.fill("[name=phone]", "020 7946 0018"); await p.fill("[name=email]", "priya@ramandental.example");
-  await p.locator("label.check", { hasText: "website" }).click(); await p.fill("[name=notes]", "<img src=x onerror=alert(1)> Wants online booking.");
-  await p.reload(); await h1(p, "add a client");
+  await p.locator("label.check", { hasText: "Website" }).click(); await p.fill("[name=notes]", "<img src=x onerror=alert(1)> Wants online booking.");
+  await p.reload(); await h1(p, "Add client");
   ok("typing survives closing the app", await p.inputValue("[name=name]") === "Priya Raman" && await p.locator("[value=website]").isChecked()); await shot(p, "phone-3b-add-kept");
   // no signal
   p.expectTrouble = true; await p.context().setOffline(true); await p.locator("#offline").waitFor();
-  await btn(p, "add client").click(); await p.locator(".err", { hasText: "kept on this phone" }).waitFor(); ok("offline says so and keeps the typing", await p.inputValue("[name=name]") === "Priya Raman");
+  await btn(p, "Add client").click(); await p.locator(".err", { hasText: "kept on this phone" }).waitFor(); ok("offline says so and keeps the typing", await p.inputValue("[name=name]") === "Priya Raman");
   await p.locator(".err").scrollIntoViewIfNeeded(); await shot(p, "phone-4-offline");
-  await p.reload(); await h1(p, "add a client"); ok("the app opens with no signal, typing still there", await p.inputValue("[name=name]") === "Priya Raman");
+  await p.reload(); await h1(p, "Add client"); ok("the app opens with no signal, typing still there", await p.inputValue("[name=name]") === "Priya Raman");
   await p.context().setOffline(false); await p.locator("#offline").waitFor({ state: "hidden" }); p.expectTrouble = false;
-  await btn(p, "add client").click(); await h1(p, "Priya Raman"); await told(p, "is added"); await p.locator("dl").waitFor(); await shot(p, "phone-5-details"); ok("adds a client", true);
+  await btn(p, "Add client").click(); await h1(p, "Priya Raman"); await told(p, "Priya Raman added"); await p.locator(".facts").waitFor(); await shot(p, "phone-5-client"); ok("adds a client", true);
   ok("markup typed into notes stays text", await p.locator("main img").count() === 0 && await p.getByText("<img src=x").count() === 1);
-  await p.locator("button.stage").click(); await shot(p, "phone-6-stage-sheet"); await btn(p, "quoted").click(); await told(p, "now at quoted");
-  await btn(p, "undo").click(); await told(p, "now at new lead"); ok("moves the stage, and undo puts it back", (await p.locator("button.stage").textContent()).includes("new lead"));
-  await p.locator("button.stage").click(); await btn(p, "quoted").click(); await told(p, "now at quoted");
+  ok("the phone number and the email are links to press", await p.locator("a[href='tel:02079460018']").isVisible() && await p.locator("a[href='mailto:priya@ramandental.example']").isVisible());
+  await choose(p, "Stage", "Quoted"); await told(p, "Moved to quoted"); await btn(p, "Undo").click(); await told(p, "Moved to new lead"); ok("moves the stage, and undo puts it back", await shows(p, "Stage") === "New lead" && await p.locator(".head .tag").textContent() === "New lead");
+  await choose(p, "Stage", "Quoted"); await told(p, "Moved to quoted");
   // a failure is shown and put back
   p.expectTrouble = true; await p.route("**/rest/v1/clients*", r => r.request().method() === "PATCH" ? r.abort() : r.fallback());
-  await p.locator("button.stage").click(); await btn(p, "paid").click(); await p.locator("#alarm", { hasText: "Not changed" }).waitFor();
-  ok("a failed stage change is put back and explained", (await p.locator("button.stage").textContent()).includes("quoted")); await shot(p, "phone-6b-stage-failed");
+  await choose(p, "Stage", "Paid"); await p.locator("#alarm", { hasText: "Not changed" }).waitFor();
+  ok("a failed stage change is put back and explained", await shows(p, "Stage") === "Quoted"); await shot(p, "phone-6-stage-failed");
   await p.unrouteAll(); p.expectTrouble = false; await p.click("#alarm button");
-  await p.click(".tabs >> text=money"); await p.getByText("Nothing received yet").waitFor(); await btn(p, "set amounts").click();
-  await p.fill("[name=quoted]", "1,200"); await p.fill("[name=commission_pct]", "10"); await shot(p, "phone-7-amounts"); await btn(p, "save amounts").click(); await told(p, "Amounts saved");
-  for (const [amount, note] of [["400", "Deposit"], ["99.50", ""]]) { await btn(p, "record a payment").click(); await p.fill("[name=amount]", amount); await p.fill("[name=note]", note); if (note) await shot(p, "phone-7b-payment"); await btn(p, "add payment").click(); await told(p, `$${amount} recorded`); }
-  const m = await p.locator("section").innerText();
-  ok("money adds up: received $499.50, $700.50 to come, commission $49.95", m.includes("$499.50") && m.includes("$700.50") && m.includes("$49.95")); await shot(p, "phone-8-money");
-  await btn(p, "record a payment").click(); await p.fill("[name=amount]", "abc"); await btn(p, "add payment").click(); await p.locator(".problem:visible").first().waitFor(); ok("a payment that isn’t a number is refused", true); await btn(p, "close").click();
+  // money, all from the keyboard once a form is open
+  await btn(p, "Edit amounts").click(); await p.fill("[name=quoted]", "1,200"); await p.fill("[name=commission_pct]", "10"); await shot(p, "phone-7-amounts"); await p.keyboard.press("Enter"); await told(p, "Amounts saved"); ok("Enter saves a form, and focus goes back to its button", await focused(p) === "Edit amounts");
+  await p.fill("textarea[name=body]", "Half a no");
+  for (const [amount, note] of [["400", "Deposit"], ["99.50", ""]]) { await btn(p, "Record a payment").click(); await p.fill("[name=amount]", amount); await p.fill("[name=note]", note); if (note) await shot(p, "phone-7b-payment"); await btn(p, "Add payment").click(); await told(p, `$${amount} recorded`); }
+  ok("a half-typed note is still there after saving something else", await p.inputValue("textarea[name=body]") === "Half a no");
+  const m = await part(p, "money").innerText();
+  ok("money adds up: received $499.50, $700.50 to come, commission $49.95", m.includes("$499.50") && m.includes("$700.50") && m.includes("$49.95")); await part(p, "money").scrollIntoViewIfNeeded(); await shot(p, "phone-8-money");
+  await btn(p, "Record a payment").click(); await p.fill("[name=amount]", "abc"); await btn(p, "Add payment").click(); await p.locator(".problem:visible").first().waitFor(); ok("a payment that isn’t a number is refused", true);
+  await p.locator("[name=amount]").focus(); await p.keyboard.press("Escape"); await told(p, "Not saved"); ok("Escape cancels and focus goes back", await p.locator("[name=amount]").count() === 0 && await focused(p) === "Record a payment");
+  await btn(p, "Undo").click(); ok("undo brings back what was typed", await p.inputValue("[name=amount]") === "abc"); await btn(p, "Cancel").click();
   // the reply to a save is lost: pressing again must not record it twice
   p.expectTrouble = true; let lost = false;
   await p.route("**/rest/v1/payments*", async r => { if (r.request().method() === "POST" && !lost) { lost = true; await r.fetch(); await r.abort(); } else await r.fallback(); });
-  await btn(p, "record a payment").click(); await p.fill("[name=amount]", "50"); await btn(p, "add payment").click(); await p.locator("dialog .err").waitFor();
-  await btn(p, "add payment").click(); await told(p, "$50 recorded"); await p.unrouteAll(); p.expectTrouble = false;
-  ok("a payment whose reply was lost is not recorded twice", (await p.locator(".sum").innerText()).includes("$549.50"));
-  await p.click(".tabs >> text=tech"); await p.locator("button.state").click(); await btn(p, "in progress").click(); await told(p, "in progress");
-  await p.fill("textarea[name=body]", "Domain moved over.\nWaiting for logo files."); await btn(p, "add note").click(); await told(p, "Note added"); await shot(p, "phone-9-tech"); ok("tech status and note saved, box is empty again", await p.inputValue("textarea[name=body]") === "" && await p.locator(".kept").count() === 0);
-  await p.click(".tabs >> text=history"); await p.locator("[aria-label=history] .log li").first().waitFor(); const log = await p.locator(".log").innerText();
-  ok("history shows it all in words", ["You added this client", "moved them from new lead to quoted", "recorded a payment of $400", "changed the amounts", "added a tech note"].every(t => log.includes(t))); await shot(p, "phone-10-history");
-  await p.click(".tabs >> text=details"); await btn(p, "edit details").click(); await shot(p, "phone-11-edit"); await p.fill("dialog [name=business]", "Raman Dental Care"); await btn(p, "save details").click(); await told(p, "Details saved"); ok("edits details", await p.locator(".head .biz").innerText() === "Raman Dental Care");
+  await btn(p, "Record a payment").click(); await p.fill("[name=amount]", "50"); await btn(p, "Add payment").click(); await p.locator("form .err:visible").waitFor();
+  await btn(p, "Add payment").click(); await told(p, "$50 recorded"); await p.unrouteAll(); p.expectTrouble = false;
+  ok("a payment whose reply was lost is not recorded twice", (await p.locator(".sums").innerText()).includes("$549.50"));
+  await choose(p, "Tech work", "In progress"); await told(p, "Tech work is in progress");
+  await p.fill("textarea[name=body]", "Domain moved over.\nWaiting for logo files."); await p.keyboard.press("Control+Enter"); await told(p, "Note added"); ok("tech status and note saved, box is empty again", await p.inputValue("textarea[name=body]") === "" && await p.locator(".kept").count() === 0); await part(p, "tech").scrollIntoViewIfNeeded(); await shot(p, "phone-9-tech");
+  await part(p, "history").getByRole("button", { name: "Show more" }).click(); await p.locator(".history li").nth(8).waitFor(); const log = await p.locator(".history").innerText();
+  ok("history shows it all in words", ["You added this client", "moved them from new lead to quoted", "recorded a payment of $400", "changed the amounts", "added a tech note"].every(t => log.includes(t))); await part(p, "history").scrollIntoViewIfNeeded(); await shot(p, "phone-10-history");
+  await part(p, "details").getByRole("button", { name: "Edit", exact: true }).click(); await shot(p, "phone-11-edit"); await p.fill("section [name=business]", "Raman Dental Care"); await btn(p, "Save").click(); await told(p, "Details saved"); ok("edits details", await p.locator(".head .sub").innerText() === "Raman Dental Care");
   return p;
 };
 
 // === sales on a phone ===
 const asSales = async () => {
-  current = "sales, phone"; const p = await open("phone"); await login(p, sales); await h1(p, "no clients yet"); await shot(p, "phone-20-sales-empty");
+  current = "sales, phone"; const p = await open("phone"); await login(p, sales); await p.getByText("No clients yet").waitFor(); await shot(p, "phone-20-sales-empty");
   ok("does not see the owner’s client or the team link", await p.locator("a[href='#/team']").isHidden());
-  await p.click("nav >> text=add client"); await p.fill("[name=name]", "Bartholomew Featherstonehaugh"); await p.fill("[name=business]", "Featherstonehaugh & Daughters Bookbinding"); await btn(p, "add client").click(); await h1(p, "Bartholomew"); await shot(p, "phone-21-long-name");
-  await p.click(".tabs >> text=money"); await btn(p, "set amounts").click(); ok("is not offered the commission", await p.locator("[name=commission_pct]").count() === 0); await shot(p, "phone-21b-sales-amounts");
-  await p.fill("[name=quoted]", "300"); await btn(p, "save amounts").click(); await told(p, "Amounts saved"); ok("sets the quote on their own client", (await p.locator("section").innerText()).includes("$300"));
-  await btn(p, "record a payment").click(); await p.fill("[name=amount]", "75"); await btn(p, "add payment").click(); await told(p, "$75 recorded"); ok("cannot change a payment once recorded", await p.locator(".acts").count() === 0);
-  await p.click(".tabs >> text=tech"); await p.locator("p.state").waitFor(); ok("reads tech work but cannot change it", await p.locator("textarea").count() === 0);
-  await p.goto(SITE + "/app/#/team"); await h1(p, "1 client"); ok("typing the team address goes nowhere", true); await shot(p, "phone-22-sales-list");
+  await p.click("nav >> text=Add"); await p.fill("[name=name]", "Bartholomew Featherstonehaugh"); await p.fill("[name=business]", "Featherstonehaugh & Daughters Bookbinding"); await btn(p, "Add client").click(); await h1(p, "Bartholomew"); await p.locator(".facts").waitFor(); await shot(p, "phone-21-long-name");
+  await btn(p, "Edit amounts").click(); ok("is not offered the commission", await p.locator("[name=commission_pct]").count() === 0);
+  await p.fill("[name=quoted]", "300"); await btn(p, "Save amounts").click(); await told(p, "Amounts saved"); ok("sets the quote on their own client", (await part(p, "money").innerText()).includes("$300"));
+  await btn(p, "Record a payment").click(); await p.fill("[name=amount]", "75"); await btn(p, "Add payment").click(); await told(p, "$75 recorded"); ok("cannot change a payment once recorded", await part(p, "money").locator(".acts").count() === 0);
+  ok("reads tech work but cannot change it", await p.locator("textarea").count() === 0 && await part(p, "tech").locator("select").count() === 0); ok("cannot pass a client on or delete it", await p.getByLabel("Assigned to").count() === 0 && await btn(p, "Delete client").count() === 0);
+  await p.goto(SITE + "/app/#/team"); await h1(p, "Clients 1"); ok("typing the team address goes nowhere", true); await shot(p, "phone-22-sales-list");
   const id = (await adm("GET", "/rest/v1/clients?name=eq.Priya%20Raman&select=id"))[0].id;
-  await p.goto(`${SITE}/app/#/client/${id}`); await h1(p, "not here"); ok("the address of someone else’s client shows nothing", !(await p.locator("main").innerText()).includes("Priya")); await shot(p, "phone-23-not-yours");
-  await p.click("nav >> text=account"); await h1(p, "account"); await shot(p, "phone-24-account");
-  await p.fill("[name=name]", "Samuel Reid"); await btn(p, "save name").click(); await told(p, "Name saved"); ok("changes own name", true);
-  await p.fill("[name=password]", "ninechars"); await btn(p, "set password").click(); await p.locator(".problem:visible", { hasText: "at least 10" }).waitFor(); ok("a password under 10 characters is refused", true);
-  await p.fill("[name=password]", password + "x"); await btn(p, "set password").click(); await told(p, "Password set"); ok("changes own password", true);
-  await btn(p, "sign out").click(); await h1(p, "Teleios Tech"); ok("signs out, nothing left on the phone", await p.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("teleios-crm")).length) === 0);
+  await p.goto(`${SITE}/app/#/client/${id}`); await h1(p, "Not here"); ok("the address of someone else’s client shows nothing", !(await p.locator("main").innerText()).includes("Priya")); await shot(p, "phone-23-not-yours");
+  await p.click("nav >> text=Account"); await h1(p, "Account"); await shot(p, "phone-24-account");
+  await p.fill("[name=name]", "Samuel Reid"); await btn(p, "Save name").click(); await told(p, "Name saved"); ok("changes own name", true);
+  await p.fill("[name=password]", "ninechars"); await btn(p, "Set password").click(); await p.locator(".problem:visible", { hasText: "at least 10" }).waitFor(); ok("a password under 10 characters is refused", true);
+  await p.fill("[name=password]", password + "x"); await btn(p, "Set password").click(); await told(p, "Password set"); ok("changes own password", true);
+  await btn(p, "Sign out").click(); await h1(p, "Log in"); ok("signs out, nothing left on the phone", await p.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("teleios-crm")).length) === 0);
 };
 
 const seed = async () => {
@@ -178,57 +187,63 @@ const seed = async () => {
 
 // === tech on a phone ===
 const asTech = async () => {
-  current = "tech, phone"; const p = await open("phone"); await login(p, tech); await h1(p, "7 clients"); await shot(p, "phone-30-tech-list"); ok("sees every client", await p.locator(".list li").count() === 7);
-  await p.click("text=Priya Raman"); await p.locator("button.state").waitFor(); const all = async () => (await p.locator("main").innerText()).toLowerCase();
-  ok("has no money tab, no stage control", await p.locator(".tabs a").count() === 3 && await p.locator("button.stage").count() === 0); await shot(p, "phone-31-tech-client");
-  await p.click(".tabs >> text=details"); await p.locator("dl").waitFor(); await shot(p, "phone-32-tech-details"); ok("reads the notes but cannot edit details", (await all()).includes("online booking") && await btn(p, "edit details").count() === 0);
-  await p.goto(p.url().replace("/details", "/money")); await p.locator("button.state").waitFor(); await p.click(".tabs >> text=history"); await p.locator(".log li").first().waitFor(); ok("finds no money anywhere, history included", !/\$|payment|commission/.test(await all()));
-  await p.click(".tabs >> text=tech"); await p.locator("button.state").click(); await btn(p, "done").click(); await told(p, "Tech work is done"); ok("changes tech status", true);
-  await p.fill("textarea", "Site is live."); await btn(p, "add note").click(); await told(p, "Note added"); ok("can change own note only", await p.locator(".acts").count() === 1);
-  await btn(p, "change").click(); await p.fill("dialog textarea", "Site is live. Password in the vault."); await btn(p, "save note").click(); await told(p, "Note saved"); ok("edits own note", await p.getByText("in the vault").count() === 1);
+  current = "tech, phone"; const p = await open("phone"); await login(p, tech); await h1(p, "Clients 7"); await shot(p, "phone-30-tech-list"); ok("sees every client", await p.locator(".clients tbody tr").count() === 7); ok("cannot change a stage from the list", await p.locator("main select").count() === 0);
+  await p.click("text=Priya Raman"); await p.getByLabel("Tech work").waitFor(); const all = async () => (await p.locator("main").innerText()).toLowerCase();
+  ok("has no money section, no stage control", await part(p, "money").count() === 0 && await p.locator(".head select").count() === 0); await shot(p, "phone-31-tech-client");
+  ok("reads the notes but cannot edit details", (await all()).includes("online booking") && await part(p, "details").getByRole("button").count() === 0);
+  await p.locator(".history li").first().waitFor(); while (await btn(p, "Show more").isVisible()) await btn(p, "Show more").click(); ok("finds no money anywhere, history included", !/\$|payment|commission/.test(await all()));
+  await choose(p, "Tech work", "Done"); await told(p, "Tech work is done"); ok("changes tech status", true);
+  await p.fill("textarea", "Site is live."); await btn(p, "Add note").click(); await told(p, "Note added"); ok("can change own note only", await p.locator(".acts").count() === 1);
+  await p.locator(".acts").getByRole("button", { name: "Edit" }).click(); await p.locator(".slot textarea").fill("Site is live. Password in the vault."); await btn(p, "Save note").click(); await told(p, "Note saved"); ok("edits own note", await part(p, "tech").getByText("in the vault").count() === 1);
 };
 
 // === the owner lets someone in ===
 const asPending = async (o) => {
-  current = "pending, phone"; const p = await open("phone"); await login(p, pending); await h1(p, "waiting for an owner"); await shot(p, "phone-40-waiting"); ok("sees only the waiting screen", await p.locator("#bar").isHidden());
-  current = "owner, phone";
-  await o.click("nav >> text=clients"); await h1(o, "clients"); await o.locator(".list li").nth(6).waitFor(); await shot(o, "phone-41-list");
-  await o.fill("#search", "0207946"); ok("search finds by phone number", await o.locator(".list li a").count() >= 5);
-  await o.fill("#search", "featherstone"); ok("search narrows the list", await o.locator(".list li a").count() === 1); await o.fill("#search", "zzz"); await shot(o, "phone-42-no-match"); await btn(o, "show everyone").click();
-  await o.locator(".filter button", { hasText: "declined" }).click(); ok("filters by stage", await o.locator(".list li a").count() === 1); await o.locator(".filter button", { hasText: "all" }).click();
-  await o.click("text=Ruth Vance"); await o.locator("dl").waitFor(); await btn(o, "change").click(); await shot(o, "phone-43-reassign"); await o.locator("dialog button", { hasText: "Bola Finch" }).click(); await told(o, "looked after by Bola Finch"); ok("reassigns a client", true); ok("still says who added it", /added by\s+Samuel Reid/.test(await o.locator("dl").innerText()));
-  await o.click("nav >> text=team"); await o.locator(".team .name", { hasText: "Nina Holt" }).waitFor(); await shot(o, "phone-44-team");
-  await o.locator(".team button", { hasText: "Nina Holt" }).click(); await shot(o, "phone-45-role"); await o.locator("dialog button", { hasText: "records payments" }).click(); await told(o, "is now sales"); ok("gives a role", true);
-  await btn(p, "check again").click(); await h1(p, "no clients yet"); current = "pending, phone"; ok("is let in once an owner says so", true);
-  current = "owner, phone"; o.expectTrouble = true;
+  current = "pending, phone"; const p = await open("phone"); await login(p, pending); await h1(p, "Waiting for an owner"); await shot(p, "phone-40-waiting"); ok("sees only the waiting screen", await p.locator("#bar").isHidden());
+  current = "owner, phone"; const people = () => o.locator(".clients tbody tr");
+  await o.click("nav >> text=Clients"); await h1(o, "Clients 7"); await people().nth(6).waitFor(); await shot(o, "phone-41-list");
+  const box = await people().nth(1).boundingBox(); ok(`a row is compact (${Math.round(box.height)}px)`, box.height >= 56 && box.height <= 64);
+  ok("the stage filters stay on one line", (await o.locator(".filter").boundingBox()).height <= 46);
+  await choose(o, "Stage of Ruth Vance", "Contacted"); await told(o, "Ruth Vance moved to contacted"); await shot(o, "phone-41b-moved"); await btn(o, "Undo").click(); await told(o, "moved to new lead");
+  ok("changes a stage from the list, with an undo", (await adm("GET", "/rest/v1/clients?name=eq.Ruth%20Vance&select=stage"))[0].stage === "new_lead" && await shows(o, "Stage of Ruth Vance") === "New lead");
+  o.expectTrouble = true; await o.route("**/rest/v1/clients*", r => r.request().method() === "PATCH" ? r.abort() : r.fallback()); await choose(o, "Stage of Ruth Vance", "Paid"); await o.locator("#alarm", { hasText: "Not changed" }).waitFor(); ok("a failed one is put back", await shows(o, "Stage of Ruth Vance") === "New lead"); await o.unrouteAll(); o.expectTrouble = false; await o.click("#alarm button");
+  await o.fill("#search", "0207946"); ok("search finds by phone number", await people().count() >= 5);
+  await o.fill("#search", "featherstone"); ok("search narrows the list", await people().count() === 1); await o.fill("#search", "zzz"); await shot(o, "phone-42-no-match"); await btn(o, "Show everyone").click();
+  await o.locator(".filter button", { hasText: "Declined" }).click(); ok("filters by stage", await people().count() === 1 && await o.locator("h1").innerText() === "Clients 1 of 7"); await o.locator(".filter button", { hasText: "All" }).click();
+  await o.click("text=Ruth Vance"); await o.locator(".facts").waitFor(); await choose(o, "Assigned to", "Bola Finch"); await told(o, "Assigned to Bola Finch"); ok("reassigns a client", true); ok("still says who added it", /Added by\s+Samuel Reid/.test(await o.locator(".facts").innerText())); await shot(o, "phone-43-reassigned");
+  await o.click("nav >> text=Team"); await o.locator(".team td", { hasText: "Nina Holt" }).waitFor(); await shot(o, "phone-44-team");
+  await choose(o, "Access for Nina Holt", "Sales"); await told(o, "Nina Holt: sales"); ok("gives a role", true);
+  await btn(p, "Check again").click(); await p.getByText("No clients yet").waitFor(); current = "pending, phone"; ok("is let in once an owner says so", true);
+  current = "owner, phone"; await choose(o, "Access for Nina Holt", "Switched off"); await told(o, "can’t see anything"); await btn(o, "Undo").click(); await told(o, "Nina Holt: sales"); ok("switches someone off, with an undo", (await adm("GET", `/rest/v1/profiles?id=eq.${pending.id}`))[0].active);
+  o.expectTrouble = true;
   for (const x of await adm("GET", "/rest/v1/profiles?role=eq.owner&active=is.true")) if (x.id !== owner.id) await adm("PATCH", `/rest/v1/profiles?id=eq.${x.id}`, { active: false });
-  await o.locator(".team button", { hasText: "Maya" }).first().click(); await btn(o, "switch off my own access").click(); await o.locator("#alarm", { hasText: "at least one owner" }).waitFor(); ok("the last owner cannot lock everyone out", true); o.expectTrouble = false;
-  await o.click("#alarm button");
+  await choose(o, "Access for Maya Okafor", "Switched off"); await shot(o, "phone-45-own-access"); await btn(o, "Change it").click(); await o.locator("dialog .err", { hasText: "at least one owner" }).waitFor(); ok("the last owner cannot lock everyone out", true); o.expectTrouble = false;
+  await btn(o, "Cancel").click(); await o.waitForTimeout(100); ok("and cancelling leaves the choice as it was", await shows(o, "Access for Maya Okafor") === "Owner");
 };
 
 // === the salesperson it was taken from ===
 const asSalesAfter = async () => {
-  current = "sales, after reassigning"; const p = await open("phone"); await p.fill("#email", sales.email); await p.fill("#password", password + "x"); await btn(p, "log in").click(); await h1(p, "2 clients");
+  current = "sales, after reassigning"; const p = await open("phone"); await p.fill("#email", sales.email); await p.fill("#password", password + "x"); await btn(p, "Log in").click(); await h1(p, "Clients 2");
   ok("no longer lists the client they added", !(await p.locator("main").innerText()).includes("Ruth Vance"));
   const id = (await adm("GET", "/rest/v1/clients?name=eq.Ruth%20Vance&select=id"))[0].id;
-  await p.goto(`${SITE}/app/#/client/${id}/money`); await h1(p, "not here"); ok("cannot open it by address either", true);
+  await p.goto(`${SITE}/app/#/client/${id}`); await h1(p, "Not here"); ok("cannot open it by address either", true);
 };
 
 // === emailed link and code ===
 const byEmail = async () => {
   current = "emailed link"; const p = await open("phone");
   const mail = async () => { for (let i = 0; i < 40; i++) { const l = await (await fetch(`${env.MAILPIT_URL}/api/v1/search?query=to:${other.email}`)).json(); if (l.messages?.length) return (await (await fetch(`${env.MAILPIT_URL}/api/v1/message/${l.messages[0].ID}`)).json()); await new Promise(r => setTimeout(r, 100)); } throw new Error("no email"); };
-  p.expectTrouble = true; await p.fill("#email", "stranger@example.com"); await btn(p, "email me a link instead").click(); await p.locator(".err", { hasText: "no login for that email" }).waitFor(); ok("a stranger gets no link and no account", true); p.expectTrouble = false;
-  await p.fill("#email", other.email); await btn(p, "email me a link instead").click(); await h1(p, "check your email"); await shot(p, "phone-50-check-email");
+  p.expectTrouble = true; await p.fill("#email", "stranger@example.com"); await btn(p, "Email me a link").click(); await p.locator(".err", { hasText: "no login for that email" }).waitFor(); ok("a stranger gets no link and no account", true); p.expectTrouble = false;
+  await p.fill("#email", other.email); await btn(p, "Email me a link").click(); await h1(p, "Check your email"); await shot(p, "phone-50-check-email");
   const m = await mail(), url = m.HTML.match(/href="([^"]+)"/)[1].replace(/&amp;/g, "&").replace(env.API_URL, PROJECT), code = m.Text.match(/Code: (\d+)/)[1];
-  await p.fill("#code", code); await btn(p, "log in with the code").click(); await h1(p, "client"); ok("the code logs you in", true);
+  await p.fill("#code", code); await btn(p, "Log in with the code").click(); await h1(p, "Clients"); ok("the code logs you in", true);
   const q = await open("phone"); q.expectTrouble = true; await q.goto(url); await q.locator(".err", { hasText: "expired or was already used" }).waitFor(); ok("a used link is explained", true);
   await fetch(`${env.MAILPIT_URL}/api/v1/messages`, { method: "DELETE" }); await q.waitForTimeout(1100);
-  await q.fill("#email", other.email); await btn(q, "email me a link instead").click(); await h1(q, "check your email");
-  const m2 = await mail(); await q.goto(m2.HTML.match(/href="([^"]+)"/)[1].replace(/&amp;/g, "&").replace(env.API_URL, PROJECT)); await h1(q, "client"); ok("the link logs you in and lands on the app", q.url().startsWith(SITE + "/app/") && !/token|code/.test(q.url()));
+  await q.fill("#email", other.email); await btn(q, "Email me a link").click(); await h1(q, "Check your email");
+  const m2 = await mail(); await q.goto(m2.HTML.match(/href="([^"]+)"/)[1].replace(/&amp;/g, "&").replace(env.API_URL, PROJECT)); await h1(q, "Clients"); ok("the link logs you in and lands on the app", q.url().startsWith(SITE + "/app/") && !/token|code/.test(q.url()));
   // the same kind of link, opened somewhere that did not ask for it
   await fetch(`${env.MAILPIT_URL}/api/v1/messages`, { method: "DELETE" }); await q.waitForTimeout(1100);
-  const r = await open("phone"); await r.fill("#email", other.email); await btn(r, "email me a link instead").click(); await h1(r, "check your email"); const m3 = await mail();
+  const r = await open("phone"); await r.fill("#email", other.email); await btn(r, "Email me a link").click(); await h1(r, "Check your email"); const m3 = await mail();
   const s = await open("phone"); await s.goto(m3.HTML.match(/href="([^"]+)"/)[1].replace(/&amp;/g, "&").replace(env.API_URL, PROJECT)); await s.locator(".err", { hasText: "browser you asked for it from" }).waitFor({ timeout: 4000 }).then(() => ok("a link opened in another browser logs nobody in, and says why", !s.url().includes("code")), () => ok("a link opened in another browser logs nobody in, and says why", false));
 };
 
@@ -238,7 +253,7 @@ const planted = async () => {
   current = "planted link"; const t = await tokenFor(owner), bag = `access_token=${t.access_token}&refresh_token=${t.refresh_token}&expires_in=3600&token_type=bearer&type=magiclink`;
   const whoIs = async p => { await p.waitForTimeout(900); const s = await p.evaluate(() => JSON.parse(localStorage.getItem("teleios-crm") || "null")?.user.email); return [s, /token/.test(p.url())]; };
   for (const [name, address] of [["after the #", "#" + bag], ["after the ?", "?" + bag], ["behind a screen", "#/new&" + bag]]) {
-    const p = await open("phone"); await login(p, tech); await h1(p, "client");
+    const p = await open("phone"); await login(p, tech); await h1(p, "Clients");
     const q = await p.context().newPage(); await q.goto(SITE + "/app/" + address); const [email, left] = await whoIs(q);
     ok(`a login ${name} does not replace yours, and is wiped from the address`, email === tech.email && !left);
     if (name === "after the #") { await p.evaluate(b => { location.hash = b; }, bag); const [e2, l2] = await whoIs(p); ok("nor does one added while the app is open", e2 === tech.email && !l2); }
@@ -249,33 +264,33 @@ const planted = async () => {
 
 // === one bad row must not take the screen down ===
 const badRows = async () => {
-  current = "bad rows"; const p = await open("phone"); await login(p, owner); await h1(p, "client");
+  current = "bad rows"; const p = await open("phone"); await login(p, owner); await h1(p, "Clients");
   const id = (await adm("GET", "/rest/v1/clients?name=eq.Priya%20Raman&select=id"))[0].id;
   await p.route(/rest\/v1\/clients\?.*payments/, async r => { const a = await r.fetch(), d = await a.json(), c = d[0] || d;
     Object.assign(c.payments[0], { amount: "NaN", paid_on: "infinity" }); Object.assign(c.client_money, { quoted: "NaN", monthly: "NaN", commission_pct: "NaN" }); await r.fulfill({ response: a, json: d }); });
   await p.route(/rest\/v1\/activity/, async r => { const a = await r.fetch(), d = await a.json(); const like = { ...d[0], actor_id: owner.id };
     d.unshift({ ...like, kind: "payment", detail: { amount: "NaN", paid_on: "infinity" } }, { ...like, kind: "money_edited", detail: { quoted: ["NaN", 5], commission_pct: [null, "NaN"] } }, { ...like, kind: "payment_edited", detail: { paid_on: ["-infinity", "junk"] } }, { ...like, kind: "edited", detail: null }, { ...like, at: "infinity", kind: "stage", detail: {} }); await r.fulfill({ response: a, json: d }); });
   const clean = async () => !/NaN|undefined|Invalid|infinity/i.test(await p.locator("main").innerText());
-  await p.goto(`${SITE}/app/#/client/${id}/money`); await p.locator(".log li").first().waitFor({ timeout: 3000 }).catch(() => {});
-  ok("the money tab shows the good payments, and leaves the bad one out of the total", await p.locator(".log li").count() === 3 && /\$\d/.test(await p.locator(".sum").innerText().catch(() => "")) && await clean()); await shot(p, "phone-70-bad-money");
-  ok("the bad payment can still be removed", await p.locator(".log li").first().getByRole("button", { name: /remove/ }).count() === 1);
-  await p.goto(`${SITE}/app/#/client/${id}/history`); await p.locator(".log li").nth(5).waitFor({ timeout: 3000 }).catch(() => {});
-  ok("the history tab shows every line", await p.locator(".log > li").count() > 8 && await clean()); await shot(p, "phone-71-bad-history"); await p.context().close();
+  await p.goto(`${SITE}/app/#/client/${id}`); const pays = part(p, "money").locator(".log > li"); await pays.first().waitFor({ timeout: 3000 }).catch(() => {});
+  ok("money shows the good payments, and leaves the bad one out of the total", await pays.count() === 3 && /\$\d/.test(await p.locator(".sums").innerText().catch(() => "")) && await clean()); await part(p, "money").scrollIntoViewIfNeeded(); await shot(p, "phone-70-bad-money");
+  ok("the bad payment can still be removed", await pays.first().getByRole("button", { name: /Remove/ }).count() === 1);
+  await btn(p, "Show more").click({ timeout: 3000 }).catch(() => {}); await p.locator(".history > li").nth(8).waitFor({ timeout: 3000 }).catch(() => {});
+  ok("history shows every line", await p.locator(".history > li").count() > 8 && await clean()); await part(p, "history").scrollIntoViewIfNeeded(); await shot(p, "phone-71-bad-history"); await p.context().close();
 };
 
 // === every way a login can end leaves nothing behind ===
 const endings = async () => {
   current = "login ends"; const leaver = await person("leaver", "Lee Vernon", "sales");
   const left = p => p.evaluate(() => Object.keys(localStorage).filter(k => /^teleios-crm(-me|-draft:.*)$/.test(k)));
-  const typed = async () => { const p = await open("phone"); await login(p, leaver); await h1(p, "no clients yet"); await p.click("nav >> text=add client"); await p.fill("[name=name]", "Secret Lead"); if ((await left(p)).length !== 2) throw new Error("nothing was kept to begin with"); p.expectTrouble = true; return p; };
+  const typed = async () => { const p = await open("phone"); await login(p, leaver); await h1(p, "Clients 0"); await p.click("nav >> text=Add"); await p.fill("[name=name]", "Secret Lead"); if ((await left(p)).length !== 2) throw new Error("nothing was kept to begin with"); p.expectTrouble = true; return p; };
   const expire = p => p.evaluate(() => { const s = JSON.parse(localStorage.getItem("teleios-crm")); s.expires_at = 1; localStorage.setItem("teleios-crm", JSON.stringify(s)); });
   const revoke = async p => { const t = await p.evaluate(() => JSON.parse(localStorage.getItem("teleios-crm")).access_token); await fetch(env.API_URL + "/auth/v1/logout?scope=global", { method: "POST", headers: { apikey: env.PUBLISHABLE_KEY, Authorization: `Bearer ${t}` } }); };
   const gone = async (p, what) => { const k = await left(p); ok(`${what}: nothing left on the phone${k.length ? " (" + k + ")" : ""}`, !k.length); await p.context().close(); };
   let p = await typed(); await expire(p); await p.route("**/auth/v1/token*", r => r.abort()); await p.reload(); await p.waitForTimeout(2500); ok("a login that needs renewing with no way through is not an ending: typing is kept", (await left(p)).length === 2); await p.unrouteAll();
-  await p.reload(); await h1(p, "add a client"); ok("and it carries on once there is", await p.inputValue("[name=name]") === "Secret Lead"); await p.context().close();
-  p = await typed(); await revoke(p); await expire(p); await p.reload(); await h1(p, "Teleios Tech"); await p.waitForTimeout(300); await gone(p, "ended elsewhere, found on opening");
-  p = await typed(); await revoke(p); await expire(p); await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true }))); await h1(p, "Teleios Tech"); await p.waitForTimeout(300); await gone(p, "ended elsewhere, found while open");
-  p = await typed(); const tab = await p.context().newPage(); await tab.goto(SITE + "/app/#/account"); await h1(tab, "account"); await btn(tab, "sign out").click(); await h1(tab, "Teleios Tech"); await p.waitForTimeout(500);
+  await p.reload(); await h1(p, "Add client"); ok("and it carries on once there is", await p.inputValue("[name=name]") === "Secret Lead"); await p.context().close();
+  p = await typed(); await revoke(p); await expire(p); await p.reload(); await h1(p, "Log in"); await p.waitForTimeout(300); await gone(p, "ended elsewhere, found on opening");
+  p = await typed(); await revoke(p); await expire(p); await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true }))); await h1(p, "Log in"); await p.waitForTimeout(300); await gone(p, "ended elsewhere, found while open");
+  p = await typed(); const tab = await p.context().newPage(); await tab.goto(SITE + "/app/#/account"); await h1(tab, "Account"); await btn(tab, "Sign out").click(); await h1(tab, "Log in"); await p.waitForTimeout(500);
   ok("signing out in one tab closes the other", await p.locator("#email").isVisible()); await gone(p, "signed out in another tab");
   p = await typed(); await adm("PATCH", `/rest/v1/profiles?id=eq.${leaver.id}`, { active: false }); await p.reload(); await h1(p, "switched off"); await gone(p, "switched off");
   await adm("PATCH", `/rest/v1/profiles?id=eq.${leaver.id}`, { active: true });
@@ -284,22 +299,24 @@ const endings = async () => {
 
 // === desktop ===
 const onDesk = async () => {
-  current = "desktop"; const p = await open("desk"); await shot(p, "desk-1-sign-in"); await login(p, owner); await h1(p, "7 clients"); await shot(p, "desk-2-list");
-  await p.click("text=Priya Raman"); await p.locator("dl").waitFor(); await shot(p, "desk-3-details");
-  for (const t of ["tech", "money", "history"]) { await p.click(`.tabs >> text=${t}`); await p.locator(`[aria-label=${t}] .log li`).first().waitFor(); await shot(p, `desk-4-${t}`); }
-  await p.locator("button.stage").click(); await shot(p, "desk-5-stage"); await p.keyboard.press("Escape");
-  await p.click("nav >> text=add client"); await h1(p, "add a client"); await shot(p, "desk-6-add"); await p.click("nav >> text=team"); await p.locator(".team .name").first().waitFor(); await shot(p, "desk-7-team"); await p.click("nav >> text=account"); await h1(p, "account"); await shot(p, "desk-8-account");
-  // keyboard only: from the list to a changed stage
-  await p.click("nav >> text=clients"); await p.locator(".list a", { hasText: "Olly" }).focus(); await p.keyboard.press("Enter"); await h1(p, "Olly"); await p.locator("button.stage").focus(); await p.keyboard.press("Enter"); await p.locator("dialog").waitFor();
-  for (let i = 0; i < 12 && await p.evaluate(() => document.activeElement.textContent) !== "contacted"; i++) await p.keyboard.press("Tab");
-  await p.keyboard.press("Enter"); await told(p, "now at contacted"); ok("works from the keyboard alone", true);
-  await p.goto(p.url().replace(/\/(details|tech|money|history)$/, "")); await p.locator("dl").waitFor(); await btn(p, "delete this client").click(); await shot(p, "desk-9-delete"); await btn(p, "delete for good").click(); await h1(p, "6 clients"); ok("an owner can delete a client", true);
-  const n = await open("desk"); await adm("PATCH", `/rest/v1/profiles?id=eq.${pending.id}`, { role: "pending" }); await login(n, pending); await h1(n, "waiting"); await shot(n, "desk-10-waiting");
+  current = "desktop"; const p = await open("desk"); await shot(p, "desk-1-sign-in"); await login(p, owner); await h1(p, "Clients 7"); await shot(p, "desk-2-list"); const names = () => p.locator(".clients .name").allTextContents();
+  ok("the list is a real table with every column", (await p.locator(".clients th").allInnerTexts()).join() === "Name,Business,Stage,Assigned to,Tech,Updated" && await p.locator(".clients th").first().evaluate(t => getComputedStyle(t).position) === "sticky");
+  await btn(p, "Name").click(); const up = await names(); await btn(p, "Name").click(); const down = await names(); ok("columns sort both ways", up.join() === [...up].sort((a, b) => a.localeCompare(b)).join() && down.join() === [...up].reverse().join() && await p.locator("th[aria-sort=descending]").innerText() === "Name");
+  await btn(p, "Stage").click(); ok("stages sort in the order they happen", (await p.locator(".clients .tag").allTextContents()).join() === "New lead,New lead,Contacted,Quoted,Paid,Continued payment,Declined"); await btn(p, "Updated").click();
+  await p.locator(".clients tr", { hasText: "Priya Raman" }).locator("time").click(); await h1(p, "Priya Raman"); ok("pressing anywhere on a row opens it", true); await p.locator(".history li").first().waitFor(); await shot(p, "desk-3-client");
+  ok("details, tech, money and history are all on one page", (await p.locator("main h2").allInnerTexts()).join() === "Details,Tech,Money,History");
+  await btn(p, "Record a payment").click(); await shot(p, "desk-4-payment"); await p.keyboard.press("Escape"); await part(p, "details").getByRole("button", { name: "Edit", exact: true }).click(); await shot(p, "desk-5-edit"); await p.keyboard.press("Escape");
+  await p.click("nav >> text=Add"); await h1(p, "Add client"); ok("the cursor is already in the name", await p.evaluate(() => new Promise(r => setTimeout(() => r(document.activeElement.name), 100))) === "name"); await shot(p, "desk-6-add"); await p.click("nav >> text=Team"); await p.locator(".team td").first().waitFor(); await shot(p, "desk-7-team"); await p.click("nav >> text=Account"); await h1(p, "Account"); await shot(p, "desk-8-account");
+  // keyboard only: find someone, open them, change the stage, go back to the same row
+  await p.click("nav >> text=Clients"); await p.locator("#search").focus(); await p.keyboard.type("olly"); await p.keyboard.press("Enter"); await h1(p, "Olly"); await p.getByLabel("Stage", { exact: true }).focus(); await p.keyboard.type("Con"); await told(p, "Moved to contacted"); ok("works from the keyboard alone", true);
+  await p.goBack(); await p.locator(".clients a").first().waitFor(); await p.waitForTimeout(100); ok("going back lands on the row you came from", (await focused(p)).startsWith("Olly Tan") && await shows(p, "Stage of Olly Tan") === "Contacted"); await p.fill("#search", "");
+  await p.click("text=Olly Tan"); await p.locator(".facts").waitFor(); await btn(p, "Delete client").click(); await shot(p, "desk-9-delete"); await btn(p, "Delete for good").click(); await h1(p, "Clients 6"); ok("an owner can delete a client", true);
+  const n = await open("desk"); await adm("PATCH", `/rest/v1/profiles?id=eq.${pending.id}`, { role: "pending" }); await login(n, pending); await h1(n, "Waiting"); await shot(n, "desk-10-waiting");
 };
 
 // === installed: cache, policy, update ===
 const installed = async () => {
-  current = "installed app"; const p = await open("phone"); await login(p, owner); await h1(p, "client");
+  current = "installed app"; const p = await open("phone"); await login(p, owner); await h1(p, "Clients");
   const kept = await p.evaluate(async () => (await Promise.all((await caches.keys()).map(async k => (await (await caches.open(k)).keys()).map(r => r.url)))).flat());
   ok("only the app’s own files are stored, never data", kept.length > 10 && kept.every(u => u.startsWith("https://teleiostech.co/")));
   const needed = [...readdirSync(join(root, "app")).filter(f => /\.(js|css|webmanifest)$/.test(f) && f !== "sw.js"), ...readdirSync(join(root, "app/vendor")).filter(f => f.endsWith(".js")).map(f => "vendor/" + f)];
@@ -307,11 +324,11 @@ const installed = async () => {
   p.expectTrouble = true;
   ok("the browser refuses any other address, another Supabase project included", await p.evaluate(async () => (await Promise.allSettled(["https://other.supabase.co/x", "https://example.com/x"].map(u => fetch(u)))).every(r => r.status === "rejected")) && await p.evaluate(() => new Promise(r => { document.addEventListener("securitypolicyviolation", () => r(true)); fetch("https://other.supabase.co/y").catch(() => {}); setTimeout(() => r(false), 1000); })));
   p.expectTrouble = false;
-  await p.click("nav >> text=add client"); await p.fill("[name=name]", "Half typed");
+  await p.click("nav >> text=Add"); await p.fill("[name=name]", "Half typed");
   swVersion = "next"; await p.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update()); await p.locator("#update button").waitFor(); await shot(p, "phone-60-update");
-  await Promise.all([p.waitForEvent("load"), p.click("#update button")]); await h1(p, "add a client");
+  await Promise.all([p.waitForEvent("load"), p.click("#update button")]); await h1(p, "Add client");
   ok("updating swaps the stored copy and keeps the typing", await p.inputValue("[name=name]") === "Half typed" && (await p.evaluate(() => caches.keys())).join() === "teleios-crm-next"); swVersion = null;
-  current = "iPhone"; const i = await open("phone", { userAgent: devices["iPhone 13"].userAgent }); await login(i, tech); await i.locator("#hint", { hasText: "home screen" }).waitFor(); await shot(i, "phone-61-iphone-hint"); await btn(i, "got it").click(); await i.reload(); await h1(i, "client"); ok("the home screen hint shows once", await i.locator("#hint p").count() === 0);
+  current = "iPhone"; const i = await open("phone", { userAgent: devices["iPhone 13"].userAgent }); await login(i, tech); await i.locator("#hint", { hasText: "home screen" }).waitFor(); await shot(i, "phone-61-iphone-hint"); await btn(i, "Got it").click(); await i.reload(); await h1(i, "Clients"); ok("the home screen hint shows once", await i.locator("#hint p").count() === 0);
 };
 
 try {

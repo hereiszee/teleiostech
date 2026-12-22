@@ -1,42 +1,70 @@
 // The list of clients, and adding one.
 import * as db from "./db.js";
-import { h, put, fit, STAGES, TECH, SERVICES, day, time, draft, form, door, back, waiting, broken, say } from "./ui.js";
+import { h, put, refill, STAGES, TECH, SERVICES, word, day, time, draft, form, select, stageTag, swap, waiting, broken, say } from "./ui.js";
 
 // What was loaded last, so that going back to the list is instant. Memory only: never saved.
-export const store = { list: null, search: "", stage: "", scroll: 0 };
-
-const when = d => day(d) === day(new Date()) ? "today " + time(d) : day(d).replace(" " + new Date().getFullYear(), "");
+export const store = {
+  list: null, search: "", stage: "", sort: "updated_at", down: true, all: false, scroll: 0, from: null,
+  patch: (id, values) => { const c = store.list?.find(c => c.id === id); if (c) Object.assign(c, values); },
+  drop: id => { store.list = store.list?.filter(c => c.id !== id) || null; }
+};
+const AT_ONCE = 200;
+const when = d => day(d) === day(new Date()) ? "Today " + time(d) : day(d).replace(" " + new Date().getFullYear(), "");
+const digits = s => s.replace(/\D/g, "");
 
 export const listScreen = (page, me) => {
-  const owner = me.role === "owner", tech = me.role === "tech";
-  const title = h("h1", { tabindex: -1 }, "clients"), body = h("div", {}, waiting()), found = h("p", { class: "sr", role: "status" });
+  const tech = me.role === "tech", sales = me.role === "sales", who = c => c.assigned_to === me.id ? "You" : db.nameOf(c.assigned_to);
+  const count = h("span", { class: "count" }), title = h("h1", { tabindex: -1 }, "Clients ", count), body = h("div", {}, waiting()), found = h("p", { class: "sr", role: "status" });
   const unfinished = draft.get("new")?.values?.name;
   put(page, title, unfinished && h("p", { class: "kept" }, h("a", { href: "#/new" }, `Finish adding ${unfinished}`), ". It isn’t saved yet."), body, found);
 
-  const rows = h("ul", { class: "list" });
-  const search = h("input", { type: "search", id: "search", placeholder: "name, business, phone or email", autocomplete: "off", value: store.search, oninput: () => { store.search = search.value; fill(); } });
+  const columns = [
+    ["name", "Name", c => c.name.toLowerCase()], ["business", "Business", c => c.business.toLowerCase()],
+    ["stage", "Stage", c => Object.keys(STAGES).indexOf(c.stage)], !sales && ["assigned_to", "Assigned to", c => who(c).toLowerCase()],
+    ["tech", "Tech", c => Object.keys(TECH).indexOf(c.client_tech?.status)], ["updated_at", "Updated", c => c.updated_at]].filter(Boolean);
+  const heads = columns.map(([by, label]) => h("th", { scope: "col" }, h("button", { type: "button", onclick: () => {
+    store.down = store.sort === by ? !store.down : by === "updated_at"; store.sort = by; fill(); } }, label)));
+  const rows = h("tbody"), table = h("table", { class: "clients" }, h("thead", {}, h("tr", {}, heads)), rows), more = h("div", {});
+  const search = h("input", { type: "search", id: "search", placeholder: "Name, business, phone or email", autocomplete: "off", enterkeyhint: "search", value: store.search,
+    oninput: () => { store.search = search.value; fill(); }, onkeydown: e => { const only = rows.querySelectorAll("a"); if (e.key === "Enter" && only.length === 1) only[0].click(); } });
   const stages = h("div", { class: "filter", role: "group", "aria-label": "Show a stage" });
+
+  const move = (id, name, was, value) => swap({ was, value, told: v => `${name} moved to ${word(STAGES, v)}.`,
+    show: v => { store.patch(id, { stage: v }); if (page.isConnected) fill(); }, save: v => db.setStage(id, v) });
+  const line = c => h("tr", { onclick: e => { if (!e.target.closest("a,select") && !String(getSelection())) location.hash = `#/client/${c.id}`; } },
+    h("td", {}, h("a", { href: `#/client/${c.id}`, "data-key": c.id }, h("span", { class: "name" }, c.name),
+      h("span", { class: "sub" }, [tech && TECH[c.client_tech?.status], c.business].filter(Boolean).join(" · ")))),
+    h("td", { class: "wide" }, c.business),
+    h("td", {}, tech ? stageTag(c.stage) : select({ tag: true, label: `Stage of ${c.name}`, options: STAGES, value: c.stage, key: "stage-" + c.id, pick: v => move(c.id, c.name, c.stage, v) })),
+    !sales && h("td", { class: "wide" }, who(c)),
+    h("td", { class: "wide" }, TECH[c.client_tech?.status]),
+    h("td", { class: "wide" }, h("time", { datetime: c.updated_at }, when(c.updated_at))));
+
   const fill = () => {
     const words = store.search.toLowerCase().split(/\s+/).filter(Boolean);
-    const hits = store.list.filter(c => { const s = `${c.name} ${c.business} ${c.phone} ${c.phone.replace(/\D/g, "")} ${c.email}`.toLowerCase(); return words.every(w => s.includes(w)); });
-    const shown = hits.filter(c => !store.stage || c.stage === store.stage);
-    stages.replaceChildren(...["", ...Object.keys(STAGES)].map(s => h("button", { type: "button", "aria-pressed": String(s === store.stage), onclick: () => { store.stage = s; fill(); stages.querySelector("[aria-pressed=true]").focus(); } },
-      s ? STAGES[s] : "all", " ", h("b", {}, String(s ? hits.filter(c => c.stage === s).length : hits.length)))));
-    rows.replaceChildren(...shown.map(c => h("li", {}, h("a", { href: `#/client/${c.id}` },
-      h("span", { class: "name", style: fit(c.name) }, c.name),
-      h("span", { class: "biz" }, c.business),
-      h("span", { class: "side" }, h("span", { class: "stage" }, STAGES[c.stage]),
-        h("span", { class: "who" }, owner ? (c.assigned_to === me.id ? "you" : db.nameOf(c.assigned_to)) : tech ? TECH[c.client_tech?.status] : null)),
-      h("time", { datetime: c.updated_at }, when(c.updated_at))))));
-    if (!shown.length) rows.append(h("li", { class: "none" }, h("p", {}, "Nobody matches that."), h("p", {}, h("button", { type: "button", class: "text", onclick: () => { store.search = search.value = ""; store.stage = ""; fill(); search.focus(); } }, "show everyone"))));
+    const hits = store.list.filter(c => { const s = `${c.name} ${c.business} ${c.phone} ${digits(c.phone)} ${c.email}`.toLowerCase(); return words.every(w => s.includes(w)); });
+    const value = (columns.find(([by]) => by === store.sort) || columns.at(-1))[2], way = store.down ? -1 : 1;
+    const shown = hits.filter(c => !store.stage || c.stage === store.stage).map(c => [value(c), c])
+      .sort(([a], [b]) => way * (typeof a === "string" ? a.localeCompare(b) : a - b)).map(([, c]) => c);
+    refill(stages, ["", ...Object.keys(STAGES)].map(s => h("button", { type: "button", "data-key": s || "all", "aria-pressed": String(s === store.stage), onclick: () => { store.stage = s; fill(); } },
+      h("span", {}, s ? STAGES[s] : "All", " ", h("b", {}, String(s ? hits.filter(c => c.stage === s).length : hits.length))))));
+    heads.forEach((th, i) => columns[i][0] === store.sort ? th.setAttribute("aria-sort", store.down ? "descending" : "ascending") : th.removeAttribute("aria-sort"));
+    refill(rows, (store.all ? shown : shown.slice(0, AT_ONCE)).map(line));
+    table.hidden = !shown.length;
+    more.replaceChildren(); put(more,
+      !shown.length && h("div", { class: "empty" }, h("p", {}, "Nobody matches that."), h("button", { type: "button", class: "btn", onclick: () => { store.search = search.value = ""; store.stage = ""; fill(); search.focus(); } }, "Show everyone")),
+      !store.all && shown.length > AT_ONCE && h("button", { type: "button", class: "text", onclick: () => { store.all = true; fill(); } }, `Show all ${shown.length}`));
+    count.textContent = shown.length === store.list.length ? shown.length : `${shown.length} of ${store.list.length}`;
     found.textContent = `${shown.length} shown`;
   };
   const draw = () => {
-    title.textContent = store.list.length === 1 ? "1 client" : store.list.length ? `${store.list.length} clients` : "no clients yet";
-    if (!store.list.length) return body.replaceChildren(h("div", { class: "empty" }, door("OPEN"), h("div", {},
-      h("p", {}, me.role === "sales" ? "The people you add show up here, with where each one has got to. Other salespeople can’t see them." : "Everyone you talk to about work goes here, from the first message to the last payment."),
-      h("a", { class: "btn main", href: "#/new" }, "add the first one"))));
-    if (!rows.isConnected) body.replaceChildren(h("div", { class: "find" }, h("label", { class: "sr", for: "search" }, "Search clients"), search), stages, rows);
+    if (!store.list.length) {
+      count.textContent = "0";
+      return body.replaceChildren(h("div", { class: "empty" },
+        h("p", {}, sales ? "No clients yet. The people you add show up here. Other salespeople can’t see them." : "No clients yet. Everyone you talk to about work goes here."),
+        h("a", { class: "btn main", href: "#/new" }, "Add client")));
+    }
+    if (!table.isConnected) body.replaceChildren(h("div", { class: "tools" }, h("div", { class: "find" }, h("label", { class: "sr", for: "search" }, "Search clients"), search), stages), table, more);
     fill();
   };
   const load = async () => {
@@ -46,30 +74,34 @@ export const listScreen = (page, me) => {
       if (page.isConnected) draw();
     } catch (e) { if (page.isConnected && !store.list) body.replaceChildren(broken(e, () => { body.replaceChildren(waiting()); load(); })); }
   };
-  if (store.list) { draw(); requestAnimationFrame(() => scrollTo(0, store.scroll)); }
+  if (store.list) {
+    draw();
+    // Back from a client: the list where you left it, on the client you came from.
+    const { from, scroll } = store;
+    requestAnimationFrame(() => { scrollTo(0, scroll); if (from) rows.querySelector(`a[data-key="${from}"]`)?.focus({ preventScroll: true }); });
+  }
   load();
   return load;
 };
 
-const phone = s => s && s.replace(/\D/g, "").length < 5 && "That number looks too short.";
+const phone = s => s && digits(s).length < 5 && "That number looks too short.";
 export const clientFields = [
-  { name: "name", label: "name", required: "Who is it? A first name is enough.", max: 120, caps: "words", enter: "next" },
-  { name: "business", label: "business", max: 160, caps: "words", enter: "next" },
-  { name: "phone", label: "phone", type: "tel", max: 40, test: phone, enter: "next" },
-  { name: "email", label: "email", type: "email", inputmode: "email", caps: "none", max: 254, enter: "next" },
-  { name: "services", label: "what do they want?", type: "checks", options: SERVICES },
-  { name: "notes", label: "notes", type: "area", max: 5000, hint: "Visible to the tech team. Keep prices in the money section." }
+  { name: "name", label: "Name", required: "Who is it? A first name is enough.", max: 120, caps: "words", enter: "next" },
+  { name: "business", label: "Business", max: 160, caps: "words", enter: "next" },
+  { name: "phone", label: "Phone", type: "tel", max: 40, test: phone, enter: "next" },
+  { name: "email", label: "Email", type: "email", inputmode: "email", caps: "none", max: 254, enter: "next" },
+  { name: "services", label: "What do they want?", type: "checks", options: SERVICES },
+  { name: "notes", label: "Notes", type: "area", max: 5000, hint: "The tech team can read these. Keep prices in the money section." }
 ];
 
 export const addScreen = page => {
-  page.classList.add("narrow", "adding");
-  page.append(back("#/", "back to clients"), h("h1", { tabindex: -1 }, "add a client"), form({
-    key: "new", fields: clientFields, button: "add client",
+  page.classList.add("narrow");
+  const f = form({
+    key: "new", fields: clientFields, button: "Add client",
     save: (v, id) => db.addClient(id, v),
-    done: (v, id) => {
-      store.list = null;
-      location.replace(`#/client/${id}`);
-      say(`${v.name} is added. You’re down as the one who added them.`);
-    }
-  }));
+    done: (v, id) => { location.replace(`#/client/${id}`); say(`${v.name} added.`); }
+  });
+  page.append(h("h1", { tabindex: -1 }, "Add client"), f);
+  // With a keyboard, start typing at once. On a phone that would throw the keyboard up unasked.
+  if (matchMedia("(hover:hover)").matches) requestAnimationFrame(() => f.elements.name.focus());
 };

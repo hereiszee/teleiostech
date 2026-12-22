@@ -10,11 +10,11 @@ const view = document.getElementById("view"), bar = document.getElementById("bar
 let me = null, refresh = null, at = "";
 
 const screens = {
-  "": { name: "clients", show: listScreen },
-  new: { name: "add a client", show: addScreen },
-  client: { name: "client", show: clientScreen },
-  team: { name: "team", show: teamScreen, only: "owner" },
-  account: { name: "account", show: accountScreen }
+  "": { name: "Clients", show: listScreen },
+  new: { name: "Add client", show: addScreen },
+  client: { name: "Client", show: clientScreen },
+  team: { name: "Team", show: teamScreen, only: "owner" },
+  account: { name: "Account", show: accountScreen }
 };
 const blank = (...kids) => { document.querySelectorAll("dialog").forEach(d => d.close()); const page = h("div", { class: "page" }, ...kids); view.replaceChildren(page); refresh = null; return page; };
 
@@ -25,14 +25,13 @@ const route = () => {
   const screen = screens[allowed ? name : ""];
   settle();
   if (at === "" && name !== "") store.scroll = scrollY;
-  const sameClient = name === "client" && at === rest[0];
+  store.from = at && !(at in screens) ? at : null;   // the client being left, if it was one
   document.title = `${screen.name} | Teleios`;
-  for (const a of bar.querySelectorAll("a[href^='#']")) a.toggleAttribute("aria-current", a.getAttribute("href") === "#/" + (allowed ? name : ""));
+  for (const a of bar.querySelectorAll("a[href^='#']")) a.toggleAttribute("aria-current", a.getAttribute("href") === "#/" + (allowed && name !== "client" ? name : ""));
   const page = blank();
   refresh = screen.show(page, me, rest) || null;
-  // Changing tab on the same client keeps your place. Anywhere else starts at the top.
-  if (sameClient) page.querySelector(".tabs [aria-current]")?.focus({ preventScroll: true });
-  else { scrollTo(0, 0); if (at !== null) page.querySelector("h1")?.focus({ preventScroll: true }); }
+  scrollTo(0, 0);
+  if (at !== null) page.querySelector("h1")?.focus({ preventScroll: true });
   at = name === "client" ? rest[0] : name;
 };
 
@@ -77,8 +76,8 @@ const end = async () => { me = null; await db.auth.signOut({ scope: "local" }).c
 const hint = () => {
   if (!iphone || navigator.standalone || localStorage.getItem("teleios-crm-hint")) return;
   const strip = document.getElementById("hint");
-  strip.replaceChildren(h("p", {}, "Keep this on your home screen: press share, then “add to home screen”."),
-    h("button", { type: "button", class: "text", onclick: () => { localStorage.setItem("teleios-crm-hint", "1"); strip.replaceChildren(); } }, "got it"));
+  strip.replaceChildren(h("p", {}, "Keep this on your home screen: press Share, then “Add to Home Screen”."),
+    h("button", { type: "button", class: "text", onclick: () => { localStorage.setItem("teleios-crm-hint", "1"); strip.replaceChildren(); } }, "Got it"));
 };
 
 const connection = () => { offline.hidden = navigator.onLine; };
@@ -86,7 +85,7 @@ addEventListener("online", () => { connection(); if (db.configured) me ? refresh
 addEventListener("offline", connection);
 connection();
 
-if (!db.configured) blank(h("h1", {}, "not connected yet"), h("p", {}, "Put the Supabase address and publishable key into app/config.js."));
+if (!db.configured) blank(h("h1", {}, "Not connected yet"), h("p", {}, "Put the Supabase address and publishable key into app/config.js."));
 else {
   blank(waiting());
   db.auth.onAuthStateChange((event, session) => {
@@ -118,7 +117,7 @@ if ("serviceWorker" in navigator) {
     const offer = () => {
       if (!reg.waiting || !navigator.serviceWorker.controller) return;
       document.getElementById("update").replaceChildren(h("p", {}, "There’s a new version. Anything you’ve typed is kept."),
-        h("button", { type: "button", class: "text", onclick: () => { asked = true; reg.waiting.postMessage("take over"); } }, "update"));
+        h("button", { type: "button", class: "text", onclick: () => { asked = true; reg.waiting.postMessage("take over"); } }, "Update"));
     };
     offer();
     reg.addEventListener("updatefound", () => reg.installing.addEventListener("statechange", offer));

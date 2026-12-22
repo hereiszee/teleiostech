@@ -14,18 +14,26 @@ export const h = (tag, props, ...kids) => {
 };
 // Adds children, leaving out the ones a condition turned off.
 export const put = (el, ...kids) => { el.append(...kids.flat().filter(k => k != null && k !== false && k !== "")); return el; };
-// Lets the stylesheet shrink a name until its longest word fits, instead of breaking it.
-export const fit = name => `--longest:${Math.max(...name.split(/[\s-]+/).map(w => w.length))}`;
-
-export const STAGES = { new_lead: "new lead", contacted: "contacted", quoted: "quoted", paid: "paid", continued_payment: "continued payment", declined: "declined" };
-export const TECH = { not_started: "not started", in_progress: "in progress", waiting_on_client: "waiting on client", done: "done" };
-export const SERVICES = { it_support: "IT support", cloud_email: "cloud and email", website: "website", app: "app", automation: "software and automation" };
-export const ROLES = {
-  owner: ["owner", "Sees and changes everything, and manages the team."],
-  sales: ["sales", "Sees only the clients they look after. Sets amounts and records payments for them."],
-  tech: ["tech", "Sees every client and the tech work. Never sees money."],
-  pending: ["no access yet", "Can log in, but sees nothing."]
+// Redraws part of a screen without losing your place: an open form stays, and so does the focus.
+export const refill = (el, ...kids) => {
+  if (el.querySelector("form")) return;
+  const key = el.contains(document.activeElement) && document.activeElement.closest("[data-key]")?.dataset.key;
+  el.replaceChildren(); put(el, ...kids);
+  if (key) (el.querySelector(`[data-key="${key}"]`) || el.closest("section")?.querySelector("button"))?.focus({ preventScroll: true });
 };
+
+export const STAGES = { new_lead: "New lead", contacted: "Contacted", quoted: "Quoted", paid: "Paid", continued_payment: "Continued payment", declined: "Declined" };
+export const TECH = { not_started: "Not started", in_progress: "In progress", waiting_on_client: "Waiting on client", done: "Done" };
+export const SERVICES = { it_support: "IT support", cloud_email: "Cloud and email", website: "Website", app: "App", automation: "Software and automation" };
+export const ROLES = {
+  owner: ["Owner", "Sees and changes everything, and manages the team."],
+  sales: ["Sales", "Sees only the clients they look after. Sets amounts and records payments for them."],
+  tech: ["Tech", "Sees every client and the tech work. Never sees money."],
+  pending: ["No access yet", "Can log in, but sees nothing."]
+};
+
+// Stage and tech words in the middle of a sentence.
+export const word = (set, key) => (set[key] || "unknown").toLowerCase();
 
 // narrowSymbol: "$1,200", where British formatting would otherwise say "US$1,200".
 const cash = new Intl.NumberFormat("en-GB", { style: "currency", currency: CURRENCY, currencyDisplay: "narrowSymbol" });
@@ -52,36 +60,47 @@ const slab = (text, label, act) => h("div", { class: "slab" }, h("p", {}, text),
   h("button", { type: "button", class: "text", onclick: () => { hush(); act && act(); } }, label));
 // On moving to another screen: clear what is old, keep what was only just said.
 export const settle = () => { if (Date.now() - saidAt > 800) hush(); };
-export const say = (text, undo) => { hush(); saidAt = Date.now(); notice.append(slab(text, undo ? "undo" : "ok", undo)); timer = setTimeout(hush, 7000); };
-export const fail = text => { hush(); saidAt = Date.now(); alarm.append(slab(text, "ok")); };
+export const say = (text, undo) => { hush(); saidAt = Date.now(); notice.append(slab(text, undo ? "Undo" : "OK", undo)); timer = setTimeout(hush, 7000); };
+export const fail = text => { hush(); saidAt = Date.now(); alarm.append(slab(text, "OK")); };
 
-// --- a panel over the page: from the bottom on a phone, where a thumb can reach it ---
-export const sheet = (title, ...body) => {
-  const d = h("dialog", { "aria-labelledby": "sheet-title" },
-    h("div", { class: "sheet" }, h("div", { class: "sheet-head" }, h("h2", { id: "sheet-title" }, title),
-      h("button", { type: "button", class: "text", onclick: () => d.close() }, "close")), ...body));
+// Changes something straight away, offers an undo, and puts it back if the database says no.
+export const swap = async ({ was, value, show, save, told, after }) => {
+  show(value);
+  try { await save(value); say(told(value), () => swap({ was: value, value: was, show, save, told, after })); after?.(); }
+  catch (e) { show(was); fail(`Not changed. ${e.message}`); }
+};
+
+// --- choosing one of a few: the phone's or computer's own menu ---
+// With tag it looks like the small coloured label, and the real select lies over it.
+export const select = ({ label, options, value, pick, tag, key, id }) => {
+  const s = h("select", { id, "aria-label": label, "data-key": key, onchange: () => pick(s.value),
+    // On some computers an arrow key changes a closed menu at once. Open it instead, so that
+    // passing three stages on the way to the fourth is not saved as three changes.
+    onkeydown: e => { if (/^Arrow/.test(e.key) && s.showPicker) { e.preventDefault(); try { s.showPicker(); } catch { /* already open */ } } } },
+    Object.entries(options).map(([v, text]) => h("option", { value: v }, text)));
+  const face = tag && h("span", { "aria-hidden": "true" }), el = tag ? h("span", { class: "pick" }, face, s) : s;
+  el.show = v => { s.value = v; if (face) { face.className = "tag " + v; face.textContent = options[v]; } };
+  el.show(value);
+  return el;
+};
+export const stageTag = v => h("span", { class: "tag " + v }, STAGES[v]);
+
+// --- the one thing that interrupts: making sure about something that can't be undone ---
+export const confirmSheet = (title, text, label, act, kept) => {
+  const b = h("button", { type: "button", class: "btn danger" }, label), err = h("p", { class: "err", role: "alert", hidden: true });
+  const d = h("dialog", { "aria-labelledby": "sheet-title" }, h("h2", { id: "sheet-title" }, title), h("p", {}, text), err,
+    h("div", { class: "row" }, b, h("button", { type: "button", class: "btn", onclick: () => d.close() }, "Cancel")));
+  let done = false;
   d.addEventListener("click", e => e.target === d && d.close());
-  d.addEventListener("close", () => d.remove());
+  d.addEventListener("close", () => { d.remove(); if (!done) kept?.(); });
+  b.onclick = () => busy(b, async () => {
+    try { await act(); done = true; d.close(); } catch (e) { err.textContent = `Not done. ${e.message}`; err.hidden = false; }
+  });
   document.body.append(d);
   d.showModal();
-  return d;
-};
-export const choose = (title, options, current, pick) => {
-  const d = sheet(title, h("ul", { class: "choices" }, Object.entries(options).map(([value, label]) => {
-    const [name, hint] = [label].flat();
-    return h("li", {}, h("button", { type: "button", "aria-current": value === current ? "true" : null,
-      onclick: () => { d.close(); if (value !== current) pick(value); } }, h("span", {}, name), hint && h("small", {}, hint)));
-  })));
-};
-export const confirmSheet = (title, text, label, act) => {
-  const b = h("button", { type: "button", class: "btn" }, label), err = h("p", { class: "err", role: "alert", hidden: true });
-  const d = sheet(title, h("p", {}, text), err, h("div", { class: "row" }, b, h("button", { type: "button", class: "btn", onclick: () => d.close() }, "keep it")));
-  b.onclick = () => busy(b, async () => {
-    try { await act(); d.close(); } catch (e) { err.textContent = `Not done. ${e.message}`; err.hidden = false; }
-  });
 };
 // Holds a button while its work is going on, so a second press cannot do it twice.
-export const busy = async (button, work, label = "one moment") => {
+export const busy = async (button, work, label = "One moment") => {
   if (button.getAttribute("aria-disabled")) return;
   const was = button.textContent;
   button.setAttribute("aria-disabled", "true"); button.textContent = label;
@@ -103,30 +122,40 @@ export const draft = {
 const asMoney = s => s.replace(/[^\d.,-]/g, "").replace(/,(?=\d{3}(\D|$))/g, "");
 const control = (f, value) => {
   const id = "f-" + f.name, shared = { id, name: f.name, maxlength: f.max, autocomplete: f.autocomplete || "off", "aria-required": f.required ? "true" : null, value: value ?? "" };
-  if (f.type === "area") return h("textarea", { ...shared, rows: f.rows || 4 });
+  if (f.type === "area") return h("textarea", { ...shared, rows: f.rows || 3 });
   if (f.type === "money") return h("input", { ...shared, type: "text", inputmode: "decimal", maxlength: 14 });
   return h("input", { ...shared, type: f.type || "text", inputmode: f.inputmode, autocapitalize: f.caps, max: f.maxDate, enterkeyhint: f.enter });
 };
 // fields: [{ name, label, type, required, hint, max }]. save(values, id) throws if it did not work.
 // done(values, id) runs once it has worked and the unsaved copy is gone.
-export const form = ({ key, fields, values = {}, button, save, done, main = true }) => {
+// cancel() puts the screen back; reopen() is there so that throwing typing away can be undone.
+export const form = options => {
+  const { key, fields, values = {}, button, save, done, main = true, cancel, reopen } = options;
   const kept = key && draft.get(key), id = kept?.id || newId();
   const start = { ...values, ...kept?.values };
   const err = h("p", { class: "err", role: "alert", hidden: true });
   const submit = h("button", { class: main ? "btn main" : "btn" }, button);
   const problems = {};
-  const rows = fields.map(f => {
-    if (f.type === "checks") return h("fieldset", {}, h("legend", {}, f.label), Object.entries(f.options).map(([v, label]) =>
+  const quit = cancel && (() => {
+    const typed = key && draft.get(key);
+    if (key) draft.drop(key);
+    cancel();
+    if (typed) say("Not saved.", reopen && (() => { draft.set(key, typed); reopen(); }));
+  });
+  const row = f => {
+    if (Array.isArray(f)) return h("div", { class: "pair" }, f.map(row));
+    if (f.type === "checks") return h("fieldset", { class: "checks" }, h("legend", {}, f.label), Object.entries(f.options).map(([v, label]) =>
       h("label", { class: "check" }, h("input", { type: "checkbox", name: f.name, value: v, checked: (start[f.name] || []).includes(v) }), h("span", {}, label))));
     const input = control(f, start[f.name]), p = problems[f.name] = h("p", { class: "problem", id: input.id + "-p", hidden: true });
     if (f.hint) input.setAttribute("aria-describedby", input.id + "-h");
     return h("div", { class: "field" }, h("label", { for: input.id }, f.label), f.hint && h("small", { id: input.id + "-h" }, f.hint), input, p);
-  });
-  const read = () => Object.fromEntries(fields.map(f => [f.name, f.type === "checks"
+  };
+  const flat = fields.flat(), rows = fields.map(row);
+  const read = () => Object.fromEntries(flat.map(f => [f.name, f.type === "checks"
     ? [...el.querySelectorAll(`[name=${f.name}]:checked`)].map(c => c.value) : el.elements[f.name].value]));
   const check = v => {
     let first;
-    for (const f of fields) {
+    for (const f of flat) {
       if (f.type === "checks") continue;
       const s = f.type === "money" ? asMoney(v[f.name]) : v[f.name].trim(), input = el.elements[f.name];
       const wrong = f.required && !s ? f.required
@@ -143,8 +172,13 @@ export const form = ({ key, fields, values = {}, button, save, done, main = true
     return !first;
   };
   const found = kept && h("p", { class: "kept" }, "You typed this earlier and didn’t save it. ",
-    h("button", { type: "button", class: "text", onclick: () => { draft.drop(key); el.replaceWith(form({ key, fields, values, button, save, done, main })); } }, "start again"));
-  const el = h("form", { novalidate: true, oninput: () => key && draft.set(key, { id, values: read() }),
+    h("button", { type: "button", class: "text", onclick: () => { draft.drop(key); const fresh = form(options); el.replaceWith(fresh); fresh.querySelector("input,textarea").focus(); } }, "Start again"));
+  const el = h("form", { novalidate: true,
+    onkeydown: e => {
+      if (e.key === "Escape" && quit) { e.preventDefault(); quit(); }
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); el.requestSubmit(); }
+    },
+    oninput: () => key && draft.set(key, { id, values: read() }),
     onsubmit: async e => {
       e.preventDefault();
       const v = read();
@@ -159,20 +193,26 @@ export const form = ({ key, fields, values = {}, button, save, done, main = true
         }
         if (key) draft.drop(key);
         await done?.(v, id);
-      }, "saving");
-    } }, found, ...rows, err, submit);
+      }, "Saving");
+    } }, found, ...rows, err, h("div", { class: "row" }, submit, quit && h("button", { type: "button", class: "btn", onclick: quit }, "Cancel")));
   return el;
 };
 
-// The shop door from the public site, with whatever the sign needs to say.
-export const door = word => {
-  const d = document.getElementById("door").content.firstElementChild.cloneNode(true);
-  d.querySelector("text").textContent = word;
-  return d;
+// A button that makes way for a small form, and comes back when it is saved or cancelled.
+// away: anything else to hide meanwhile. options(): what form() needs, asked for each time it opens.
+export const opener = (label, options, { away, key, cls = "text" } = {}) => {
+  const slot = h("div", { class: "slot" }), b = h("button", { type: "button", class: cls, "data-key": key, onclick: () => open() }, label);
+  const shut = () => { slot.replaceChildren(); b.hidden = false; if (away) away.hidden = false; b.focus({ preventScroll: true }); };
+  const open = quiet => {
+    const o = options();
+    hush(); // a message must not cover the form
+    slot.replaceChildren(form({ ...o, cancel: shut, reopen: open, done: (v, id) => { shut(); return o.done(v, id); } }));
+    b.hidden = true; if (away) away.hidden = true;
+    if (quiet !== true) slot.querySelector("input,textarea").focus();
+  };
+  if (draft.get(options().key)) open(true);
+  return [b, slot];
 };
-export const back = (href, label) => h("a", { class: "back", href }, label);
-export const waiting = () => h("p", { class: "wait", role: "status" }, "loading");
-// A screen that could not load: say why, offer the way out.
-export const broken = (e, again) => h("div", { class: "empty" }, door(e.offline ? "OFF" : "SHUT"), h("div", {},
-  h("h2", {}, e.offline ? "no connection" : "that didn’t load"), h("p", {}, e.message),
-  h("button", { type: "button", class: "btn", onclick: again }, "try again")));
+export const waiting = () => h("p", { class: "wait", role: "status" }, "Loading");
+// Something that could not load: say why, offer the way out.
+export const broken = (e, again) => h("div", { class: "empty" }, h("p", {}, e.message), h("button", { type: "button", class: "btn", onclick: again }, "Try again"));

@@ -2,13 +2,13 @@
 //
 // CHANGE THE VERSION whenever any file listed below changes. That is what tells every phone
 // there is something new: it fetches a fresh copy of everything, then offers "update".
-const VERSION = "2026-12-22.1";
+const VERSION = "2026-12-22.2";
 
 const CACHE = "teleios-crm-" + VERSION;
 const SHELL = [
   "/app/", "/app/app.css", "/app/config.js", "/app/main.js", "/app/db.js", "/app/ui.js",
   "/app/signin.js", "/app/clients.js", "/app/client.js", "/app/team.js", "/app/vendor/supabase-js-2.121.0.js",
-  "/app/manifest.webmanifest", "/app/icons/icon-192.png", "/fonts/anton.woff2", "/fonts/host-grotesk.woff2", "/favicon.svg"
+  "/app/manifest.webmanifest", "/app/icons/icon-192.png", "/favicon.svg"
 ];
 
 self.addEventListener("install", e => e.waitUntil(
