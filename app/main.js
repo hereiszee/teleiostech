@@ -6,7 +6,7 @@ import { clientScreen } from "./client.js";
 import { teamScreen, accountScreen, forget, signingOut, ME } from "./team.js";
 import { signInScreen, waitingScreen, iphone } from "./signin.js";
 
-const view = document.getElementById("view"), bar = document.getElementById("bar"), offline = document.getElementById("offline");
+const view = document.getElementById("view"), bar = document.getElementById("bar"), offline = document.getElementById("offline"), off = document.getElementById("off");
 let me = null, refresh = null, at = "";
 
 const screens = {
@@ -80,7 +80,14 @@ const hint = () => {
     h("button", { type: "button", class: "text", onclick: () => { localStorage.setItem("teleios-crm-hint", "1"); strip.replaceChildren(); } }, "Got it"));
 };
 
-const connection = () => { offline.hidden = navigator.onLine; };
+const connection = () => {
+  // The notice is part of the page. If you have scrolled past it, what you are looking at stays put.
+  const root = document.documentElement, was = view.getBoundingClientRect().top, scrolled = scrollY > 0;
+  root.style.overflowAnchor = "none";
+  offline.hidden = off.hidden = navigator.onLine;
+  if (scrolled) scrollBy(0, view.getBoundingClientRect().top - was);
+  requestAnimationFrame(() => { root.style.overflowAnchor = ""; });
+};
 addEventListener("online", () => { connection(); if (db.configured) me ? refresh?.() : enter(); });
 addEventListener("offline", connection);
 connection();

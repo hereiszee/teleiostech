@@ -68,7 +68,7 @@ const ours = [owner, sales, other, tech, pending].map(p => p.id);
 for (let page; (page = (await adm("GET", "/auth/v1/admin/users?per_page=200")).users.filter(u => !ours.includes(u.id))).length;) await Promise.all(page.map(u => adm("DELETE", `/auth/v1/admin/users/${u.id}`)));
 
 const results = []; let current = "";
-const ok = (what, pass) => { results.push([!!pass, `${current}: ${what}`]); console.log(`${pass ? "pass" : "FAIL"}  ${current}: ${what}`); };
+const ok = (what, pass, why) => { if (!pass && why) what += ` (${why})`; results.push([!!pass, `${current}: ${what}`]); console.log(`${pass ? "pass" : "FAIL"}  ${current}: ${what}`); };
 const troubles = [];
 const sizes = { phone: { width: 360, height: 740 }, desk: { width: 1440, height: 900 } };
 const open = async (size, extra = {}) => {
@@ -119,8 +119,14 @@ const asOwner = async () => {
   ok("typing survives closing the app", await p.inputValue("[name=name]") === "Priya Raman" && await p.locator("[value=website]").isChecked()); await shot(p, "phone-3b-add-kept");
   // no signal
   p.expectTrouble = true; await p.context().setOffline(true); await p.locator("#offline").waitFor();
+  ok("the offline notice is part of the page, and the bar says so too", await p.evaluate(() => { const n = document.getElementById("offline").getBoundingClientRect(); return scrollY === 0 && n.bottom <= document.querySelector("h1").getBoundingClientRect().top; }) && await p.locator("#bar #off").isVisible());
+  await uncovered(p, "offline"); await p.setViewportSize({ width: 320, height: 420 }); await uncovered(p, "offline, a small phone with little room left"); ok("the bar still fits a small phone", await p.evaluate(() => [...document.querySelectorAll("#bar nav > :not([hidden])")].every(a => a.scrollWidth <= a.clientWidth + 1 && a.getBoundingClientRect().right <= innerWidth))); await shot(p, "phone-4a-offline-small"); await p.setViewportSize(sizes.phone);
   await btn(p, "Add client").click(); await p.locator(".err", { hasText: "kept on this phone" }).waitFor(); ok("offline says so and keeps the typing", await p.inputValue("[name=name]") === "Priya Raman");
-  await p.locator(".err").scrollIntoViewIfNeeded(); await shot(p, "phone-4-offline");
+  await p.evaluate(() => scrollTo(0, 9999)); await shot(p, "phone-4-offline");
+  ok("scrolled down, the notice is gone and the bar still says offline", await p.evaluate(() => scrollY > 0 && document.getElementById("offline").getBoundingClientRect().bottom <= 0 && document.getElementById("off").getBoundingClientRect().bottom <= innerHeight));
+  await p.setViewportSize({ width: 390, height: 500 }); await p.evaluate(() => scrollTo(0, 400)); const notes = () => p.locator("[name=notes]").evaluate(e => Math.round(e.getBoundingClientRect().top)), at = await notes();
+  await p.context().setOffline(false); await p.locator("#offline").waitFor({ state: "hidden" }); await p.waitForTimeout(100); const back = await notes(); await p.context().setOffline(true); await p.locator("#off").waitFor(); await p.waitForTimeout(100); const again = await notes();
+  ok("losing or finding signal does not move what you are looking at", Math.abs(at - back) < 2 && Math.abs(at - again) < 2, `${at}, ${back}, ${again}`); await p.setViewportSize(sizes.phone);
   await p.reload(); await h1(p, "Add client"); ok("the app opens with no signal, typing still there", await p.inputValue("[name=name]") === "Priya Raman");
   await p.context().setOffline(false); await p.locator("#offline").waitFor({ state: "hidden" }); p.expectTrouble = false;
   await btn(p, "Add client").click(); await h1(p, "Priya Raman"); await told(p, "Priya Raman added"); await p.locator(".facts").waitFor(); await shot(p, "phone-5-client"); ok("adds a client", true);
@@ -132,6 +138,7 @@ const asOwner = async () => {
   p.expectTrouble = true; await p.route("**/rest/v1/clients*", r => r.request().method() === "PATCH" ? r.abort() : r.fallback());
   await choose(p, "Stage", "Paid"); await p.locator("#alarm", { hasText: "Not changed" }).waitFor();
   ok("a failed stage change is put back and explained", await shows(p, "Stage") === "Quoted"); await shot(p, "phone-6-stage-failed");
+  await p.setViewportSize({ width: 360, height: 440 }); await uncovered(p, "a client, with an error showing"); await p.setViewportSize(sizes.phone);
   await p.unrouteAll(); p.expectTrouble = false; await p.click("#alarm button");
   // money, all from the keyboard once a form is open
   await btn(p, "Edit amounts").click(); await p.fill("[name=quoted]", "1,200"); await p.fill("[name=commission_pct]", "10"); await shot(p, "phone-7-amounts"); await p.keyboard.press("Enter"); await told(p, "Amounts saved"); ok("Enter saves a form, and focus goes back to its button", await focused(p) === "Edit amounts");
@@ -174,6 +181,16 @@ const asSales = async () => {
   await p.fill("[name=password]", "ninechars"); await btn(p, "Set password").click(); await p.locator(".problem:visible", { hasText: "at least 10" }).waitFor(); ok("a password under 10 characters is refused", true);
   await p.fill("[name=password]", password + "x"); await btn(p, "Set password").click(); await told(p, "Password set"); ok("changes own password", true);
   await btn(p, "Sign out").click(); await h1(p, "Log in"); ok("signs out, nothing left on the phone", await p.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("teleios-crm")).length) === 0);
+};
+
+// Goes through every field from the keyboard; nothing fixed or sticky may lie over the one in use.
+const uncovered = async (page, when) => {
+  await page.evaluate(() => { document.activeElement.blur(); scrollTo(0, 0); }); const bad = [], n = await page.locator("main :is(input,textarea,select)").count();
+  for (const way of ["down", "up"]) for (let i = 0; i < n; i++) {
+    const r = await page.locator("main :is(input,textarea,select)").nth(way === "down" ? i : n - 1 - i).evaluate(async e => { e.focus(); await new Promise(r => setTimeout(r, 30)); const b = e.getBoundingClientRect(); return [b.top + 2, (b.top + b.bottom) / 2, b.bottom - 2].every(y => { const t = document.elementFromPoint((b.left + b.right) / 2, y); return t && (t === e || e.contains(t)); }) ? "" : e.name || e.id || e.ariaLabel; });
+    if (r) bad.push(`${r} going ${way}`);
+  }
+  ok(`${when}: nothing covers the field in use`, !bad.length, bad.join(", ")); await page.evaluate(() => { document.activeElement.blur(); scrollTo(0, 0); });
 };
 
 const seed = async () => {
@@ -301,6 +318,7 @@ const endings = async () => {
 const onDesk = async () => {
   current = "desktop"; const p = await open("desk"); await shot(p, "desk-1-sign-in"); await login(p, owner); await h1(p, "Clients 7"); await shot(p, "desk-2-list"); const names = () => p.locator(".clients .name").allTextContents();
   ok("the list is a real table with every column", (await p.locator(".clients th").allInnerTexts()).join() === "Name,Business,Stage,Assigned to,Tech,Updated" && await p.locator(".clients th").first().evaluate(t => getComputedStyle(t).position) === "sticky");
+  await p.setViewportSize({ width: 1440, height: 320 }); await uncovered(p, "the list in a short window"); await p.setViewportSize(sizes.desk);
   await btn(p, "Name").click(); const up = await names(); await btn(p, "Name").click(); const down = await names(); ok("columns sort both ways", up.join() === [...up].sort((a, b) => a.localeCompare(b)).join() && down.join() === [...up].reverse().join() && await p.locator("th[aria-sort=descending]").innerText() === "Name");
   await btn(p, "Stage").click(); ok("stages sort in the order they happen", (await p.locator(".clients .tag").allTextContents()).join() === "New lead,New lead,Contacted,Quoted,Paid,Continued payment,Declined"); await btn(p, "Updated").click();
   await p.locator(".clients tr", { hasText: "Priya Raman" }).locator("time").click(); await h1(p, "Priya Raman"); ok("pressing anywhere on a row opens it", true); await p.locator(".history li").first().waitFor(); await shot(p, "desk-3-client");

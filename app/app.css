@@ -3,7 +3,8 @@
 :root{color-scheme:light;--ink:#1f2328;--grey:#59636e;--line:#dde1e6;--edge:#848d97;--soft:#f5f7f9;--blue:#0b5cad;--red:#b42318;--h:44px;--gut:16px;--bar:56px;--top:0px;--safe:env(safe-area-inset-bottom,0px)}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
-html{-webkit-text-size-adjust:100%}
+/* A field that takes focus stops clear of the bars and of a message, not underneath them. */
+html{-webkit-text-size-adjust:100%;scroll-padding:calc(var(--top) + 8px) 0 calc(var(--bar) + var(--safe) + 84px)}
 body{margin:0;background:#fff;color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-x:clip;padding-top:env(safe-area-inset-top,0px)}
 h1,h2,p,ul,dl,dd,fieldset{margin:0;padding:0;border:0}
 ul{list-style:none}
@@ -55,7 +56,8 @@ select{-webkit-appearance:none;appearance:none;padding-right:28px;background:#ff
 #bar nav a{display:grid;place-items:center;flex:1 1 0;height:var(--bar);color:var(--grey);font-weight:500;text-decoration:none;touch-action:manipulation}
 #bar nav a[aria-current]{color:var(--blue);box-shadow:inset 0 2px 0 var(--blue)}
 #bar a:focus-visible{outline-offset:-4px}
-.strips{position:sticky;top:var(--top);z-index:4}
+/* Part of the page, so they never lie over a field. Offline also shows in the bar, which stays. */
+#off{align-self:center;flex:none;margin:0 10px 0 2px;padding:3px 7px;border-radius:4px;background:#fff4d6;color:#6b4300;font-size:13px;font-weight:500;line-height:1.3}
 .strip{display:flex;align-items:center;justify-content:space-between;gap:16px;max-width:none;min-height:40px;padding:8px var(--gut);background:#fff4d6;border-bottom:1px solid #e6cf8f}
 .strip:empty{display:none}
 #hint,#update{background:var(--soft);border-color:var(--line)}
@@ -168,6 +170,7 @@ dialog>*+*{margin-top:12px}
   #bar nav .add,#bar nav .add[aria-current]{order:1;margin-left:auto;padding:0 14px;background:var(--blue);color:#fff}
   #bar nav .add:hover{background:#094a8c}
   #bar a:focus-visible{outline-offset:2px}
+  #off{margin:0 0 0 12px}
   .slabs{inset:auto auto 16px var(--gut);width:min(420px,100vw - 48px)}
   #bar[hidden]~.slabs{bottom:16px}
   .page{padding-top:16px;padding-bottom:72px}
@@ -190,6 +193,7 @@ dialog>*+*{margin-top:12px}
   th[aria-sort=ascending] button::after{content:" \2191" / ""}
   .clients td{height:40px}
   .clients td>a{min-height:39px;padding:0}
+  .clients td :is(a,select){scroll-margin-top:34px}  /* clear of the column headings */
   .clients td:first-child{width:24%;max-width:none}
   .clients td:nth-child(2){width:24%}
   .clients td:nth-child(3){width:auto;padding-right:12px;text-align:left}
