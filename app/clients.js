@@ -25,8 +25,8 @@ export const listScreen = (page, me) => {
     rows.replaceChildren(...shown.map(c => h("li", {}, h("a", { href: `#/client/${c.id}` },
       h("span", { class: "name", style: fit(c.name) }, c.name),
       h("span", { class: "biz" }, c.business),
-      h("span", { class: "stage" }, STAGES[c.stage]),
-      h("span", { class: "who" }, owner ? (c.assigned_to === me.id ? "you" : db.nameOf(c.assigned_to)) : tech ? TECH[c.client_tech?.status] : null),
+      h("span", { class: "side" }, h("span", { class: "stage" }, STAGES[c.stage]),
+        h("span", { class: "who" }, owner ? (c.assigned_to === me.id ? "you" : db.nameOf(c.assigned_to)) : tech ? TECH[c.client_tech?.status] : null)),
       h("time", { datetime: c.updated_at }, when(c.updated_at))))));
     if (!shown.length) rows.append(h("li", { class: "none" }, h("p", {}, "Nobody matches that."), h("p", {}, h("button", { type: "button", class: "text", onclick: () => { store.search = search.value = ""; store.stage = ""; fill(); search.focus(); } }, "show everyone"))));
     found.textContent = `${shown.length} shown`;

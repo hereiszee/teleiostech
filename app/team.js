@@ -24,7 +24,7 @@ export const teamScreen = (page, me) => {
       list.replaceChildren(...people.map(p => h("li", {}, h("button", { type: "button", onclick: () => open(p) },
         h("span", { class: "name", style: fit(p.full_name) }, p.full_name),
         h("span", { class: "biz" }, p.email),
-        h("span", { class: "stage" }, !p.active ? "switched off" : p.role === "pending" ? "needs a role" : ROLES[p.role][0], p.id === me.id && ", you")))));
+        h("span", { class: "side stage" }, !p.active ? "switched off" : p.role === "pending" ? "needs a role" : ROLES[p.role][0], p.id === me.id && ", you")))));
     } catch (e) { list.replaceChildren(h("li", {}, broken(e, load))); }
   };
   load();

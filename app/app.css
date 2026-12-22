@@ -75,12 +75,13 @@ h1:focus-visible{outline:0}
 .filter b{font-weight:400;font-variant-numeric:tabular-nums}
 .filter [aria-pressed=true]{font-weight:700;text-decoration-line:underline}
 .list>li{border-bottom:var(--rule)}
-.list a,.list li>button{display:grid;grid-template-columns:minmax(0,1fr) 108px;gap:0 16px;width:100%;padding:16px 0;border:0;background:none;color:inherit;font:18px/1.35 var(--sans);text-align:left;text-decoration:none!important;cursor:pointer;touch-action:manipulation}
+.list a,.list li>button{display:grid;grid-template:auto 1fr/minmax(0,1fr) 108px;gap:0 16px;width:100%;padding:16px 0;border:0;background:none;color:inherit;font:18px/1.35 var(--sans);text-align:left;text-decoration:none!important;cursor:pointer;touch-action:manipulation}
 .list .name{font-size:min(28px,calc((100vw - 156px)/var(--longest,1)/.48));line-height:1.15}
 .list .name,.list .biz{grid-column:1}
-.list .stage,.list .who{grid-column:2}
-.list .stage{grid-row:1;font-weight:600;line-height:1.15;padding-top:5px}
-.list .biz,.list .who{grid-row:2}
+.list .side{grid-area:1/2/3}
+.list .stage,.list .who{display:block}
+.list .stage{font-weight:600;line-height:1.15;padding:5px 0 2px}
+.list .biz{grid-row:2}
 .list time{display:none}
 .list a:focus-visible,.list li>button:focus-visible{outline-offset:-3px}
 @media(hover:hover){.list a:hover .name,.list li>button:hover .name{text-decoration:underline;text-decoration-thickness:3px;text-underline-offset:.15em}}
@@ -170,6 +171,7 @@ dialog::backdrop{background:rgb(0 0 0/.6)}
 
 /* adding a client on a phone: the save button takes the bar's place, under the thumb */
 @media(max-width:780px){
+  .strips:has(#offline:not([hidden])){position:sticky;top:0;z-index:4}
   body:has(.adding) #bar{display:none}
   .adding form>.btn{position:fixed;inset:auto 0 0;z-index:5;min-height:calc(var(--bar) + var(--safe));padding-bottom:calc(4px + var(--safe));border-width:3px 0 0;box-shadow:none;translate:none}
   .adding form>.btn:focus-visible{outline-offset:-8px}
@@ -192,9 +194,10 @@ dialog::backdrop{background:rgb(0 0 0/.6)}
   #bar[hidden]~.slabs{bottom:24px}
   .find{max-width:560px;margin-top:32px}
   .filter{margin-inline:0;padding:0;gap:32px;flex-wrap:wrap}
-  .list a,.list li>button{grid-template-columns:4fr 4fr 2fr 2fr 1.4fr;align-items:baseline;gap:0 24px;padding:18px 0}
+  .list a,.list li>button{grid-template:auto/4fr 4fr 2fr 2fr 1.4fr;align-items:baseline;gap:0 24px;padding:18px 0}
   .list .name{font-size:min(32px,calc((100vw - 200px)*.27/var(--longest,1)/.48))}
-  .list .name,.list .biz,.list .stage,.list .who,.list time{grid-column:auto;grid-row:1;padding:0}
+  .list .side:not(.stage){display:contents}
+  .list .name,.list .biz,.list .stage,.list .who,.list time{grid-area:auto;padding:0}
   .list time{display:block}
   .team li>button{grid-template-columns:4fr 5fr 3fr}
   .client{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:0 80px;align-items:start}
