@@ -199,5 +199,6 @@ body:has(.lost){display:flex;flex-direction:column;min-height:100vh;min-height:1
   .bar a:focus-visible{outline-color:currentColor;outline-offset:-8px}
   .bar .main{color:var(--k)}
 }
+@media(scripting:none){body:has(.bar){padding-bottom:0}.bar{display:none}}
 @media(max-width:350px){header .btn{padding:0 8px;font-size:16px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,::after{transition:none!important}}
