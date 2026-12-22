@@ -8,7 +8,8 @@
 export const SUPABASE_URL = "https://YOUR-PROJECT.supabase.co";
 export const SUPABASE_KEY = "YOUR-PUBLISHABLE-KEY"; // starts with sb_publishable_
 
-// What money is shown in.
+// What money is shown in: a three-letter currency code, such as "GBP", "EUR" or "NGN".
+// It only changes how amounts look. Set it before the first amount is typed in.
 export const CURRENCY = "GBP";
 
 // The app also uses this address to narrow its content security policy: index.html allows

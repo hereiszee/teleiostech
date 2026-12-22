@@ -23,11 +23,25 @@ To send links to anyone else, connect an email service under Authentication, Ema
 
 Once that is connected, also add `{{ .Token }}` to the **Magic link or OTP** email template. On an iPhone, a link opens in Safari, not in the app on the home screen, so the app also accepts a typed code. New projects on the free plan cannot edit templates until an email service is connected. Until then, iPhone home screen users should log in with a password.
 
+## The free plan: pausing and backups
+
+**Pausing.** Supabase can pause a free project after about a week with little activity. It emails a warning first; opening the project in the dashboard or using the app is enough to stop it. If it does get paused, the app says it can't reach the server and nothing is lost. To bring it back, open the dashboard, pick the project, press **Resume project** and confirm. You have a year to do that. Paid projects are not paused.
+
+**Backups.** Free projects have no backups you can download, so take your own copy, say once a month, and keep it somewhere private: it holds every client's details.
+
+- In the dashboard: Table Editor, open a table, and export it as CSV. Do this for `clients`, `client_notes`, `client_tech`, `tech_notes`, `client_money`, `payments`, `activity` and `profiles`.
+- Or all of it in one file, from a computer with PostgreSQL 17 or later installed. Press Connect at the top of the project, copy the session pooler connection string, put your database password in it, and run:
+
+```
+pg_dump "CONNECTION-STRING" --schema=public --schema=private --no-owner -f crm-backup.sql
+```
+
+Neither includes the logins themselves. Never save a copy in this repository: everything in it is published with the website.
+
 ## Worth knowing
 
-- On the free plan Supabase may pause a project that goes quiet for a week (it emails first, and you can restore it), and you cannot download backups. For real client and payment records, the paid plan is worth it.
 - Running `crm.sql` again is safe, including after changes to it. It replaces its own rules and never removes data.
-- Someone who adds a client keeps seeing it after an owner passes it to somebody else. To change that, edit `private.is_my_client` and the two `clients` policies that mention `created_by, assigned_to`.
+- A salesperson sees the clients assigned to them. When an owner passes a client to somebody else, the first person stops seeing it, even if they added it. "Added by" stays on the record for good.
 - Sales set the quote and monthly amount on their own clients. Only owners set the commission. The tech team reads a client's notes, so keep prices in the money section.
 
 ## Tests

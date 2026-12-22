@@ -136,12 +136,13 @@ language sql stable security definer set search_path = '' as $$
   select role from public.profiles where id = (select auth.uid()) and active
 $$;
 
--- Did the caller add this client, or is it assigned to them?
+-- Is this client assigned to the caller? Access follows the current assignee and nothing else.
+-- created_by is the permanent record of who added the client. It opens no doors.
 create or replace function private.is_my_client(cid uuid) returns boolean
 language sql stable security definer set search_path = '' as $$
   select exists (
     select 1 from public.clients
-    where id = cid and (select auth.uid()) in (created_by, assigned_to)
+    where id = cid and assigned_to = (select auth.uid())
   )
 $$;
 
@@ -477,18 +478,18 @@ create policy "owner updates" on public.profiles for update to authenticated
 -- clients
 create policy "owner reads"   on public.clients for select to authenticated using ((select private.my_role()) = 'owner');
 create policy "sales reads"   on public.clients for select to authenticated
-  using ((select private.my_role()) = 'sales' and (select auth.uid()) in (created_by, assigned_to));
+  using ((select private.my_role()) = 'sales' and assigned_to = (select auth.uid()));
 create policy "tech reads"    on public.clients for select to authenticated using ((select private.my_role()) = 'tech');
 create policy "owner adds"    on public.clients for insert to authenticated with check ((select private.my_role()) = 'owner');
 create policy "sales adds"    on public.clients for insert to authenticated
-  with check ((select private.my_role()) = 'sales' and created_by = (select auth.uid()));
+  with check ((select private.my_role()) = 'sales' and created_by = (select auth.uid()) and assigned_to = (select auth.uid()));
 create policy "tech adds"     on public.clients for insert to authenticated
   with check ((select private.my_role()) = 'tech' and created_by = (select auth.uid()));
 create policy "owner updates" on public.clients for update to authenticated
   using ((select private.my_role()) = 'owner') with check ((select private.my_role()) = 'owner');
 create policy "sales updates" on public.clients for update to authenticated
-  using ((select private.my_role()) = 'sales' and (select auth.uid()) in (created_by, assigned_to))
-  with check ((select private.my_role()) = 'sales' and (select auth.uid()) in (created_by, assigned_to));
+  using ((select private.my_role()) = 'sales' and assigned_to = (select auth.uid()))
+  with check ((select private.my_role()) = 'sales' and assigned_to = (select auth.uid()));
 create policy "owner deletes" on public.clients for delete to authenticated using ((select private.my_role()) = 'owner');
 
 -- client_notes: tech reads them. A tech person who adds a client can write its first note.

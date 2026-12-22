@@ -192,7 +192,7 @@ const asPending = async (o) => {
   await o.fill("#search", "0207946"); ok("search finds by phone number", await o.locator(".list li a").count() >= 5);
   await o.fill("#search", "featherstone"); ok("search narrows the list", await o.locator(".list li a").count() === 1); await o.fill("#search", "zzz"); await shot(o, "phone-42-no-match"); await btn(o, "show everyone").click();
   await o.locator(".filter button", { hasText: "declined" }).click(); ok("filters by stage", await o.locator(".list li a").count() === 1); await o.locator(".filter button", { hasText: "all" }).click();
-  await o.click("text=Ruth Vance"); await o.locator("dl").waitFor(); await btn(o, "change").click(); await shot(o, "phone-43-reassign"); await o.locator("dialog button", { hasText: "Bola Finch" }).click(); await told(o, "looked after by Bola Finch"); ok("reassigns a client", true);
+  await o.click("text=Ruth Vance"); await o.locator("dl").waitFor(); await btn(o, "change").click(); await shot(o, "phone-43-reassign"); await o.locator("dialog button", { hasText: "Bola Finch" }).click(); await told(o, "looked after by Bola Finch"); ok("reassigns a client", true); ok("still says who added it", /added by\s+Samuel Reid/.test(await o.locator("dl").innerText()));
   await o.click("nav >> text=team"); await o.locator(".team .name", { hasText: "Nina Holt" }).waitFor(); await shot(o, "phone-44-team");
   await o.locator(".team button", { hasText: "Nina Holt" }).click(); await shot(o, "phone-45-role"); await o.locator("dialog button", { hasText: "records payments" }).click(); await told(o, "is now sales"); ok("gives a role", true);
   await btn(p, "check again").click(); await h1(p, "no clients yet"); current = "pending, phone"; ok("is let in once an owner says so", true);
@@ -200,6 +200,14 @@ const asPending = async (o) => {
   for (const x of await adm("GET", "/rest/v1/profiles?role=eq.owner&active=is.true")) if (x.id !== owner.id) await adm("PATCH", `/rest/v1/profiles?id=eq.${x.id}`, { active: false });
   await o.locator(".team button", { hasText: "Maya" }).first().click(); await btn(o, "switch off my own access").click(); await o.locator("#alarm", { hasText: "at least one owner" }).waitFor(); ok("the last owner cannot lock everyone out", true); o.expectTrouble = false;
   await o.click("#alarm button");
+};
+
+// === the salesperson it was taken from ===
+const asSalesAfter = async () => {
+  current = "sales, after reassigning"; const p = await open("phone"); await p.fill("#email", sales.email); await p.fill("#password", password + "x"); await btn(p, "log in").click(); await h1(p, "2 clients");
+  ok("no longer lists the client they added", !(await p.locator("main").innerText()).includes("Ruth Vance"));
+  const id = (await adm("GET", "/rest/v1/clients?name=eq.Ruth%20Vance&select=id"))[0].id;
+  await p.goto(`${SITE}/app/#/client/${id}/money`); await h1(p, "not here"); ok("cannot open it by address either", true);
 };
 
 // === emailed link and code ===
@@ -249,7 +257,7 @@ const installed = async () => {
 };
 
 try {
-  const o = await asOwner(); await asSales(); await seed(); await asTech(); await asPending(o); await byEmail(); await onDesk(); await installed();
+  const o = await asOwner(); await asSales(); await seed(); await asTech(); await asPending(o); await asSalesAfter(); await byEmail(); await onDesk(); await installed();
 } catch (e) {
   ok(`stopped: ${e.message.split("\n").slice(0, 4).join(" ")} ${(e.stack || "").match(/ui\.mjs:\d+:\d+/g)?.[0]}`, false);
   const last = browser.contexts().at(-1)?.pages().at(-1); if (last && shots) await last.screenshot({ path: `${shots}/stopped.png` });

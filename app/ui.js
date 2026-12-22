@@ -22,7 +22,7 @@ export const TECH = { not_started: "not started", in_progress: "in progress", wa
 export const SERVICES = { it_support: "IT support", cloud_email: "cloud and email", website: "website", app: "app", automation: "software and automation" };
 export const ROLES = {
   owner: ["owner", "Sees and changes everything, and manages the team."],
-  sales: ["sales", "Sees only clients they added or were given. Sets amounts and records payments for them."],
+  sales: ["sales", "Sees only the clients they look after. Sets amounts and records payments for them."],
   tech: ["tech", "Sees every client and the tech work. Never sees money."],
   pending: ["no access yet", "Can log in, but sees nothing."]
 };

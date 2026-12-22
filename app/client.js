@@ -63,7 +63,7 @@ export const clientScreen = (page, me, [id, tab]) => {
         fact("wants", c.services.length && h("ul", {}, c.services.map(s => h("li", {}, SERVICES[s])))),
         fact("notes", c.client_notes?.body && h("p", { class: "typed" }, c.client_notes.body)),
         fact("looked after by", who(c.assigned_to), owner && h("button", { type: "button", class: "text", onclick: giveTo }, "change")),
-        fact("added", `by ${who(c.created_by)}, ${day(c.created_at)}`)),
+        fact("added by", `${who(c.created_by)}, ${day(c.created_at)}`)),
       canEdit && h("button", { type: "button", class: "btn", onclick: edit }, "edit details"),
       owner && h("p", { class: "last" }, h("button", { type: "button", class: "text", onclick: () => confirmSheet(`delete ${c.name}?`,
         "Their details, notes, payments and history all go. This can’t be undone.", "delete for good",

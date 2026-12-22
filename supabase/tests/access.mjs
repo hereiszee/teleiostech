@@ -176,11 +176,24 @@ await check("Sales cannot reassign a client, or add one in someone else's name",
   const r = denied(await rest(salesA, "PATCH", `clients?id=eq.${id}`, { assigned_to: salesB.id }));
   return r === true && (await one(`clients?id=eq.${other}`)).assigned_to === salesA.id;
 });
-await check("An owner reassigns: sales B gains the client, sales A who added it keeps it", async () => {
-  const f = await fixture(), all = who => Promise.all(["clients?id", "payments?client_id", "client_money?client_id", "activity?client_id", "client_notes?client_id"].map(q => rows(who, `${q}=eq.${f.cid}`)));
+await check("An owner reassigns: sales B gains the client, sales A who added it loses all of it", async () => {
+  const f = await fixture(), all = who => Promise.all(["clients?id", "payments?client_id", "client_money?client_id", "activity?client_id", "client_notes?client_id", "client_tech?client_id", "tech_notes?client_id"].map(q => rows(who, `${q}=eq.${f.cid}`)));
   if ((await all(salesB)).some(r => r.length)) return "B saw it before";
   await must(rest(owner, "PATCH", `clients?id=eq.${f.cid}`, { assigned_to: salesB.id }));
-  return (await all(salesB)).every(r => r.length) && (await all(salesA)).every(r => r.length);
+  if (!(await all(salesB)).every(r => r.length)) return "B did not get all of it";
+  if ((await all(salesA)).some(r => r.length)) return "A still sees some of it";
+  // and A cannot write to it either
+  const before = JSON.stringify([await one(`clients?id=eq.${f.cid}`), await one(`client_money?client_id=eq.${f.cid}`)]);
+  await rest(salesA, "PATCH", `clients?id=eq.${f.cid}`, { stage: "paid" });
+  await rest(salesA, "PATCH", `client_money?client_id=eq.${f.cid}`, { quoted: 1 });
+  const pay = denied(await rest(salesA, "POST", "payments", { client_id: f.cid, amount: 1 }));
+  const c = await one(`clients?id=eq.${f.cid}`);
+  return pay === true && before === JSON.stringify([c, await one(`client_money?client_id=eq.${f.cid}`)]) && c.created_by === salesA.id;
+});
+await check("Passing it back returns sales A's access", async () => {
+  const { cid } = await fixture();
+  for (const p of [salesB, salesA]) await must(rest(owner, "PATCH", `clients?id=eq.${cid}`, { assigned_to: p.id }));
+  return !!(await one(`payments?client_id=eq.${cid}`, salesA)) && !(await one(`payments?client_id=eq.${cid}`, salesB));
 });
 await check("A client cannot be given to someone without access", async () =>
   !(await rest(owner, "PATCH", `clients?id=eq.${await newClient(salesA)}`, { assigned_to: pending.id })).ok);
