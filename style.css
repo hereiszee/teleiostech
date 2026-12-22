@@ -1,6 +1,10 @@
 @font-face{font-family:Anton;src:url(fonts/anton.woff2) format("woff2");font-weight:400;font-display:swap}
 @font-face{font-family:"Host Grotesk";src:url(fonts/host-grotesk.woff2) format("woff2");font-weight:300 800;font-display:swap}
-:root{color-scheme:light;--k:#000;--w:#fff;--lime:#d9f21c;--caps:Anton,Impact,"Arial Narrow",sans-serif;--sans:"Host Grotesk",Helvetica,Arial,sans-serif;--rule:1px solid;--line:3px solid var(--k);--big:56px;--gut:64px;--sec:104px}
+@font-face{font-family:"Anton Fallback";src:local("Arial Bold"),local("Arial-BoldMT"),local("Liberation Sans Bold"),local("LiberationSans-Bold");size-adjust:67.7%;ascent-override:173.7%;descent-override:48.6%;line-gap-override:0%}
+@font-face{font-family:"Host Grotesk Fallback";src:local("Arial"),local("ArialMT"),local("Liberation Sans"),local("LiberationSans");font-weight:300 450;size-adjust:103.7%;ascent-override:97.9%;descent-override:30.4%;line-gap-override:0%}
+@font-face{font-family:"Host Grotesk Fallback";src:local("Arial"),local("ArialMT"),local("Liberation Sans"),local("LiberationSans");font-weight:451 550;size-adjust:105.3%;ascent-override:96.4%;descent-override:29.9%;line-gap-override:0%}
+@font-face{font-family:"Host Grotesk Fallback";src:local("Arial Bold"),local("Arial-BoldMT"),local("Liberation Sans Bold"),local("LiberationSans-Bold");font-weight:551 800;size-adjust:96.3%;ascent-override:105.4%;descent-override:32.7%;line-gap-override:0%}
+:root{color-scheme:light;--k:#000;--w:#fff;--lime:#d9f21c;--caps:Anton,"Anton Fallback",Impact,"Arial Narrow",sans-serif;--sans:"Host Grotesk","Host Grotesk Fallback",Helvetica,Arial,sans-serif;--rule:1px solid;--line:3px solid var(--k);--big:56px;--gut:64px;--sec:104px}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 html{scroll-behavior:smooth;scroll-padding-top:72px;-webkit-text-size-adjust:100%}
