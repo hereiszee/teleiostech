@@ -5,8 +5,8 @@
 // nothing, because the rules in supabase/crm.sql decide what each signed-in person can reach.
 //
 // Supabase dashboard > Project settings > API keys, and > Data API for the address.
-export const SUPABASE_URL = "https://YOUR-PROJECT.supabase.co";
-export const SUPABASE_KEY = "YOUR-PUBLISHABLE-KEY"; // starts with sb_publishable_
+export const SUPABASE_URL = "https://drberfvgqsrlrarzzolx.supabase.co";
+export const SUPABASE_KEY = "sb_publishable_lnfToMMoFeTi5cxt1CoVkA_WJ5zdsj9"; // starts with sb_publishable_
 
 // What money is shown in: a three-letter currency code, such as "USD", "EUR" or "GBP".
 // It only changes how amounts look. Set it before the first amount is typed in.

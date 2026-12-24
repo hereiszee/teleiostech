@@ -33,7 +33,7 @@ const server = createServer({ key: readFileSync(`${dir}/key.pem`), cert: readFil
   if (existsSync(file) && statSync(file).isDirectory()) file = join(file, "index.html");
   const ok = file.startsWith(root) && existsSync(file);
   let body = readFileSync(ok ? file : join(root, "404.html"));
-  if (file.endsWith("app/config.js")) body = String(body).replace("https://YOUR-PROJECT.supabase.co", PROJECT).replace("YOUR-PUBLISHABLE-KEY", env.PUBLISHABLE_KEY);
+  if (file.endsWith("app/config.js")) body = String(body).replace(/SUPABASE_URL = "[^"]*"/, `SUPABASE_URL = "${PROJECT}"`).replace(/SUPABASE_KEY = "[^"]*"/, `SUPABASE_KEY = "${env.PUBLISHABLE_KEY}"`);
   if (file.endsWith("app/sw.js") && swVersion) body = String(body).replace(/VERSION = "[^"]+"/, `VERSION = "${swVersion}"`);
   res.writeHead(ok ? 200 : 404, { "Content-Type": types[ok ? extname(file) : ".html"] || "application/octet-stream", "Cache-Control": "max-age=600" }); res.end(body);
 });

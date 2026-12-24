@@ -2,7 +2,7 @@
 //
 // CHANGE THE VERSION whenever any file listed below changes. That is what tells every phone
 // there is something new: it fetches a fresh copy of everything, then offers "update".
-const VERSION = "2026-12-22.4";
+const VERSION = "2026-12-24.1";
 
 const CACHE = "teleios-crm-" + VERSION;
 const SHELL = [
