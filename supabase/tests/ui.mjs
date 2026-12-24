@@ -398,6 +398,41 @@ const amounts = async () => {
   await adm("DELETE", `/rest/v1/clients?id=eq.${id}`); await p.context().close();
 };
 
+// The page loads the client again after a save. Opening the form once more before that is done must
+// start from what was just saved, not from the old copy, which would be refused as somebody else's.
+const editAgain = async () => {
+  current = "edit again at once"; const id = await make("Twice Client", { business: "Before", phone: "111 222 3333" }); await adm("PATCH", `/rest/v1/client_money?client_id=eq.${id}`, { quoted: 100 });
+  await adm("POST", "/rest/v1/tech_notes", { client_id: id, body: "note before", author_id: owner.id }); await adm("POST", "/rest/v1/payments", { client_id: id, amount: 250, recorded_by: owner.id });
+  const p = await ready(owner); await visit(p, id); p.expectTrouble = true;
+  let waiting = 0, landed = 0; await p.route(API_CLIENTS, async r => { if (r.request().method() !== "GET") return r.fallback(); waiting++; const a = await r.fetch(); await pause(2000); await r.fulfill({ response: a }).catch(() => {}); landed++; });
+  // Saves once, opens the form again before the reload is back, waits for it, and saves something else.
+  const twice = async (what, { edit, save, field, first, other, second: then }) => {
+    const before = landed; await edit(); await p.fill(field, first); await btn(p, save).click(); await p.locator(field).waitFor({ state: "detached" }); await edit();
+    const early = landed === before, shown = await p.inputValue(field);
+    for (let i = 0; i < 100 && (landed === before || landed < waiting); i++) await pause(100); await pause(300);
+    await p.fill(other, then); await btn(p, save).click(); await p.locator(field).waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
+    const refused = await p.locator(".slot form .err:visible").allTextContents();
+    ok(`${what}: the form opened again shows what was just saved`, early && shown === first, `${early ? "" : "too late, "}${shown}`); ok(`${what}: and the second save is not refused`, !refused.length, refused.join());
+    if (refused.length) await btn(p, "Load the latest").click();
+    for (let i = 0; i < 100 && landed < waiting; i++) await pause(100); await pause(300);
+  };
+  await twice("details", { edit: () => editDetails(p), save: "Save", field: "section [name=business]", first: "First", other: "section [name=phone]", second: "999 888 7777" });
+  let c = await row("clients", `id=eq.${id}`); ok("details: both changes are saved", c.business === "First" && c.phone === "999 888 7777", `${c.business}, ${c.phone}`);
+  await twice("amounts", { edit: () => btn(p, "Edit amounts").click(), save: "Save amounts", field: "[name=quoted]", first: "1200", other: "[name=monthly]", second: "50" });
+  const m = await row("client_money", `client_id=eq.${id}`); ok("amounts: both changes are saved", m.quoted === 1200 && m.monthly === 50, `${m.quoted}, ${m.monthly}`);
+  await twice("a tech note", { edit: () => part(p, "tech").locator(".acts").getByRole("button", { name: "Edit" }).click(), save: "Save note", field: ".slot textarea", first: "note first", other: ".slot textarea", second: "note second" });
+  ok("a tech note: the second is what is saved", (await row("tech_notes", `client_id=eq.${id}`)).body === "note second");
+  await twice("a payment", { edit: () => part(p, "money").locator(".log .acts").getByRole("button", { name: /^Edit/ }).click(), save: "Save payment", field: "[name=amount]", first: "300", other: "[name=note]", second: "cheque" });
+  const paid = await row("payments", `client_id=eq.${id}`); ok("a payment: both changes are saved", paid.amount === 300 && paid.note === "cheque", `${paid.amount}, ${paid.note}`);
+  // Somebody else's change in that same gap is still theirs.
+  for (const [what, edit, save, field, mine, table, theirs] of [["details", () => editDetails(p), "Save", "section [name=business]", "Mine", "clients", { phone: "000 000 0000" }], ["amounts", () => btn(p, "Edit amounts").click(), "Save amounts", "[name=quoted]", "7", "client_money", { monthly: 77 }]]) {
+    await edit(); await p.fill(field, mine); await btn(p, save).click(); await p.locator(field).waitFor({ state: "detached" }); await edit(); await adm("PATCH", `/rest/v1/${table}?${table === "clients" ? "id" : "client_id"}=eq.${id}`, theirs);
+    await p.fill(field, mine + "1"); await btn(p, save).click(); await p.locator(".slot form .err", { hasText: "Someone else changed this" }).waitFor(); const now = await row(table, `${table === "clients" ? "id" : "client_id"}=eq.${id}`), [k, v] = Object.entries(theirs)[0];
+    ok(`${what}: a change by somebody else in between is still not saved over`, now[k] === v && String(now[table === "clients" ? "business" : "quoted"]) === mine); await btn(p, "Load the latest").click(); for (let i = 0; i < 100 && landed < waiting; i++) await pause(100); await pause(300);
+  }
+  await p.unrouteAll({ behavior: "ignoreErrors" }); await adm("DELETE", `/rest/v1/clients?id=eq.${id}`); await p.context().close();
+};
+
 const lostReplies = async () => {
   current = "lost replies"; const id = await make("Lost Client"), p = await ready(owner); await visit(p, id);
   await loseReply(p, "**/rest/v1/payments*"); await btn(p, "Record a payment").click(); await p.fill("[name=amount]", "500"); await btn(p, "Add payment").click(); await p.locator("form .err", { hasText: "This may not have saved." }).waitFor(); await shot(p, "desk-25-may-not-have-saved"); await p.fill("[name=amount]", "50"); await btn(p, "Add payment").click(); await told(p, "$50 recorded"); await p.unrouteAll();
@@ -506,7 +541,7 @@ const installed = async () => {
 };
 
 // Each of these stands on its own, so one can be run by itself: ONLY=amounts node supabase/tests/ui.mjs
-const alone = [together, amounts, lostReplies, quickStages, searching, small, noSignal, thumbs], only = process.env.ONLY?.split(",");
+const alone = [together, amounts, editAgain, lostReplies, quickStages, searching, small, noSignal, thumbs], only = process.env.ONLY?.split(",");
 const life = async () => { const o = await asOwner(); await asSales(); await seed(); await asTech(); await asPending(o); await asSalesAfter(); await byEmail(); await planted(); await badRows(); await endings(); await onDesk(); };
 if (only) await seed();
 for (const part of only ? alone.filter(f => only.includes(f.name)) : [life, ...alone, installed]) try { await part(); } catch (e) {

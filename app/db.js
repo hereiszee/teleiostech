@@ -78,14 +78,18 @@ const look = (table, key, id) => ask(supa.from(table).select("*").eq(key, id).ma
 // when the form was opened. If the row has changed since, nothing is written.
 // tries: what this same form sent before without hearing back. Finding one of those in the
 // database means it did arrive, so it is this person's own and may be replaced.
+// Gives back the row as it now is, so that the next change can start from it.
 const over = async (table, key, id, v, was, tries = []) => {
-  const put = async at => (await ask(supa.from(table).update(v).eq(key, id).eq("updated_at", at).select(key))).length;
-  if (await put(was.updated_at)) return;
+  const put = async at => (await ask(supa.from(table).update(v).eq(key, id).eq("updated_at", at).select()))[0];
+  const row = await put(was.updated_at);
+  if (row) return row;
   const now = await look(table, key, id);
   if (!now) throw oops("gone", "This has been removed, or isn’t yours any more.");
-  if (same(now, v)) return;
+  if (same(now, v)) return now;
   if (now.updated_at === was.updated_at) throw oops("42501", NO);
-  if (!tries.some(t => same(now, t)) || !await put(now.updated_at)) throw oops("PT409", TAKEN);
+  const again = tries.some(t => same(now, t)) && await put(now.updated_at);
+  if (!again) throw oops("PT409", TAKEN);
+  return again;
 };
 // Changes one choice, if it is still one of the values in froms. If not, the error says what it is now.
 const flip = async (table, key, id, field, value, froms) => {
@@ -150,7 +154,7 @@ export const deleteClient = id => remove("clients", id);
 
 export const setTech = (id, status, froms) => flip("client_tech", "client_id", id, "status", status, froms);
 // Puts right a thing that arrived the first time. The first try stands in for "as it was".
-const arrivedFirst = (table, id, v, tries) => over(table, "id", id, v, { updated_at: "2000-01-01T00:00:00Z" }, tries);
+const arrivedFirst = async (table, id, v, tries) => { await over(table, "id", id, v, { updated_at: "2000-01-01T00:00:00Z" }, tries); };
 export const addTechNote = (id, client_id, v, tries) => once(supa.from("tech_notes").insert({ id, client_id, ...v }), () => arrivedFirst("tech_notes", id, v, tries));
 export const saveTechNote = (id, v, was, tries) => over("tech_notes", "id", id, v, was, tries);
 export const removeTechNote = id => remove("tech_notes", id);

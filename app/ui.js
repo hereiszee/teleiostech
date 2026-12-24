@@ -132,6 +132,8 @@ export const swap = o => {
   moves.idle = Promise.all([moves.idle, line.last]);
   return line.last;
 };
+// Something was saved some other way: whatever is loading now is from before it.
+export const moved = () => { moves.n++; };
 // Loads something, and loads it again if a change was made meanwhile: what came back is from before it.
 export const fresh = async get => {
   for (;;) {

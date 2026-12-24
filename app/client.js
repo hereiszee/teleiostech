@@ -1,7 +1,7 @@
 // One client on one page: who they are, the tech work, the money and the history.
 import * as db from "./db.js";
 import { CURRENCY } from "./config.js";
-import { h, put, refill, STAGES, TECH, SERVICES, word, money, percent, total, day, time, today, orSo, draft, fresh, say, fail, swap, select, stageTag, confirmSheet, form, opener, waiting, broken } from "./ui.js";
+import { h, put, refill, STAGES, TECH, SERVICES, word, money, percent, total, day, time, today, orSo, draft, fresh, moved, say, fail, swap, select, stageTag, confirmSheet, form, opener, waiting, broken } from "./ui.js";
 import { store, clientFields } from "./clients.js";
 
 const wide = matchMedia("(min-width:781px)");
@@ -52,10 +52,17 @@ export const clientScreen = (page, me, [id]) => {
   };
   const saved = async (text, but) => { await load(); but ? fail(but) : say(text); };
   // When something is refused, see whether the client is still there, because that is the likelier reason.
-  const still = save => (...a) => save(...a).catch(async e => {
+  const still = save => (...a) => save(...a).then(r => { moved(); return r; }, async e => {
     if (["23503", "42501", "gone"].includes(e.code) && !await db.exists(id).catch(() => true)) e.message = LOST;
     throw e;
   });
+  // What was just saved goes on the page before the form closes. Until the client has loaded again,
+  // a form opened once more would otherwise start from the old copy and be refused as a clash.
+  const keep = (save, set) => still(async (v, ...a) => {
+    const row = await save(v, ...a);
+    if (c) { set(row, v); if (page.isConnected) redraw(); }
+  });
+  const swapIn = list => row => { c[list] = c[list].map(x => x.id === row.id ? { ...x, ...row } : x); };
   // Shows a change at once here and in the list, with an undo.
   const change = (what, was, value, set, save, names, told) => swap({ key: `${what}:${id}`, was, value, save: still(save), told, name: names, after: () => page.isConnected && load(),
     show: v => { store.patch(id, set(v)); if (page.isConnected) redraw(); } });
@@ -64,14 +71,16 @@ export const clientScreen = (page, me, [id]) => {
   const place = "on their page";
   const forms = {
     edit: () => ({ key: "edit:" + id, client: id, about: `The changes to ${them()}`, place, button: "Save", fields: clientFields, values: c && db.detailsOf(c), was: c && db.detailsOf(c), reload: load,
-      save: still((v, _, was, tries) => db.saveClient(id, v, was, tries)), done: () => saved("Details saved.") }),
+      save: keep((v, _, was, tries) => db.saveClient(id, v, was, tries), (_, { notes, ...v }) => {
+        Object.assign(c, v, { client_notes: { body: notes } }); store.patch(id, { name: v.name, business: v.business, phone: v.phone, email: v.email });
+      }), done: () => saved("Details saved.") }),
     note: () => ({ key: "tech-note:" + id, client: id, about: `The tech note on ${them()}`, place, main: false, button: "Add note", fields: [{ name: "body", label: "Add a tech note", type: "area", rows: 2, max: 5000, required: "There’s nothing to add yet." }], reload: load,
       save: still((v, note, _, tries) => db.addTechNote(note, id, v, tries)), done: () => saved("Note added.") }),
     pay: () => payment(),
     amounts: () => ({ key: "amounts:" + id, client: id, about: `The amounts for ${them()}`, place, button: "Save amounts", values: c?.client_money || {}, was: c?.client_money, reload: load, fields: [
       [{ name: "quoted", label: `Quoted (${CURRENCY})`, type: "money" }, { name: "monthly", label: `Every month (${CURRENCY})`, type: "money" }],
       owner && { name: "commission_pct", label: "Commission %", type: "money", share: true, hint: "Leave empty for no commission.", test: s => +s > 100 && "That’s more than 100%." }].filter(Boolean),
-      save: still((v, _, was, tries) => db.saveMoney(id, v, was, tries)), done: () => saved("Amounts saved.") })
+      save: keep((v, _, was, tries) => db.saveMoney(id, v, was, tries), row => { c.client_money = row; }), done: () => saved("Amounts saved.") })
   };
   const section = (name, action, ...kids) => { const head = h("h2", { id: "s-" + name.toLowerCase() }, name); return put(h("section", { "aria-labelledby": head.id }), h("div", { class: "bit" }, head, action), ...kids); };
   const button = (label, onclick, props) => h("button", { type: "button", class: "text", onclick, ...props }, label);
@@ -143,7 +152,7 @@ export const clientScreen = (page, me, [id]) => {
   const noteRow = n => {
     const text = h("p", { class: "typed" }, n.body), can = owner || tech && n.author_id === me.id;
     const edit = can && opener("Edit", () => ({ key: "edit-note:" + n.id, client: id, about: `The changed note on ${them()}`, place, button: "Save note", values: { body: n.body }, was: { updated_at: n.updated_at }, reload: load, fields: [{ name: "body", label: "Tech note", type: "area", max: 5000, required: "To get rid of it, cancel this and press remove." }],
-      save: still((v, _, was, tries) => db.saveTechNote(n.id, v, was, tries)), done: () => saved("Note saved.") }), { away: text, key: "note-" + n.id });
+      save: keep((v, _, was, tries) => db.saveTechNote(n.id, v, was, tries), swapIn("tech_notes")), done: () => saved("Note saved.") }), { away: text, key: "note-" + n.id });
     return lineWith(n.id, text, h("p", { class: "meta" }, `${Who(n.author_id)}, ${day(n.created_at)}`), can && [edit[0], button("Remove", () => confirmSheet("Remove this note?", "The history keeps a record of what it said.", "Remove note",
       async () => { await still(db.removeTechNote)(n.id); await saved("Note removed."); }))], edit && edit[1]);
   };
@@ -160,7 +169,7 @@ export const clientScreen = (page, me, [id]) => {
     [{ name: "amount", label: `Amount (${CURRENCY})`, type: "money", required: "How much was it?", test: s => +s <= 0 && "That has to be more than nothing." },
       { name: "paid_on", label: "Date received", type: "date", required: "When did it come in?", maxDate: today(), test: s => s > today() ? "That date hasn’t happened yet." : s < "2000-01-01" && "Check the year." }],
     { name: "note", label: "Note", max: 500 }],
-    save: still((v, i, was, tries) => p ? db.savePayment(p.id, v, was, tries) : db.addPayment(i, id, v, tries, owner)),
+    save: p ? keep((v, _, was, tries) => db.savePayment(p.id, v, was, tries), swapIn("payments")) : still((v, i, _, tries) => db.addPayment(i, id, v, tries, owner)),
     // Only sales can get a first payment back: it arrived before they changed it, and they may not correct one.
     done: (v, _, first) => saved(p ? "Payment saved." : `${money(v.amount)} recorded.`, first && `${money(first.amount)}, dated ${day(first.paid_on)}, was recorded the first time you pressed. What you changed after that wasn’t. Ask an owner to correct it.`) });
   const payRow = p => {
