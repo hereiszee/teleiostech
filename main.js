@@ -8,7 +8,7 @@
     call: c.phone && "tel:" + (c.phone.trim().startsWith("+") ? "+" : "") + digits(c.phone),
     whatsapp: c.whatsapp && "https://wa.me/" + digits(c.whatsapp),
     booking,
-    book: booking || mail("Book a call")
+    book: booking || c.email && mail("Book a call") + "&body=" + encodeURIComponent("Hi, I would like to book a call. The best times for me are:")
   };
   const shown = { email: c.email, call: c.phone, whatsapp: c.whatsapp, booking: booking && booking.replace(/^https?:\/\/|\/$/g, "") };
 

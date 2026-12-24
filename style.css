@@ -82,6 +82,8 @@ header .btn{min-height:44px;padding:0 16px}
 .s h3{grid-column:3/7;font-size:44px;letter-spacing:0;text-wrap:balance}
 .s div{grid-column:7/10}
 .s ul{grid-column:10/13}
+.s li{line-height:1.35}
+.s li+li{margin-top:6px}
 .ask{display:inline-block;padding:9px 0;margin-top:8px;font-weight:600}
 
 .two{display:grid;grid-template:repeat(3,auto)/1fr 1fr;border-block:var(--rule)}
@@ -89,6 +91,7 @@ header .btn{min-height:44px;padding:0 16px}
 .two .a{background:var(--k);color:var(--w);padding-left:max(var(--gut),calc((100vw - 1240px)/2))}
 .two .b{padding-right:max(var(--gut),calc((100vw - 1240px)/2))}
 .two p{max-width:28em}
+.two .a .btn{margin-left:-3px}
 .two .a .btn{box-shadow:4px 4px 0 var(--w)}
 .two .a .btn:hover{box-shadow:2px 2px 0 var(--w)}
 .two .a .btn:active{box-shadow:none}
@@ -141,11 +144,17 @@ body:has(.lost){display:flex;flex-direction:column;min-height:100vh;min-height:1
 .lost p{margin-top:24px}
 .lost+footer{padding-block:40px}
 
+@media(min-width:781px){.two h2{font-size:min(var(--big),calc((50vw - 2*var(--gut))/9.4))}}
 @media(max-width:1199px){
   :root{--gut:40px;--big:48px}
   .row{gap:12px}
   .hero .btn{padding-inline:16px}
   .has a{padding:0 16px}
+  .s{row-gap:16px}
+  .crop{grid-column:1/4;width:120px;height:120px}
+  .s h3{grid-column:4/13;align-self:center}
+  .s div{grid-column:1/8}
+  .s ul{grid-column:8/13}
 }
 @media(max-width:900px){
   :root{--sec:64px;--big:40px}
@@ -155,13 +164,8 @@ body:has(.lost){display:flex;flex-direction:column;min-height:100vh;min-height:1
   .say{padding-bottom:0}
   .has a{padding:0 8px;font-size:16px}
   .svc,.how ol{margin-top:40px}
-  .s{row-gap:16px}
   .shop{width:100%}
-  .crop{grid-column:1/4;width:120px;height:120px}
-  .s h3{grid-column:4/13;align-self:center}
   .faq h2,.acc,.contact h2,.contact p{grid-column:1/-1}
-  .s div{grid-column:1/8}
-  .s ul{grid-column:8/13}
   .faq .in{row-gap:40px}
   .contact p{margin-top:24px}
   .ways{margin-top:40px}
@@ -173,6 +177,8 @@ body:has(.lost){display:flex;flex-direction:column;min-height:100vh;min-height:1
   .has ul{display:block}
   .has li{border:0;border-top:var(--rule)}
   .has li:nth-child(n) a{justify-content:space-between;min-height:48px;padding:0;font-size:18px}
+  .two{grid-template:none/minmax(0,1fr)}
+  .two>div{grid-template-rows:none;row-gap:16px}
 }
 @media(max-width:600px){
   :root{--gut:16px}
@@ -186,9 +192,6 @@ body:has(.lost){display:flex;flex-direction:column;min-height:100vh;min-height:1
   .say p{margin:16px 0}
   .hero .btn{flex:1 1 40%;padding:0 4px}
   .shop a{font-size:15px;padding:2px 6px 3px}
-  .two{grid-template-columns:minmax(0,1fr)}
-  .two{grid-template-rows:none}
-  .two>div{grid-template-rows:none;row-gap:16px}
   .s{grid-template-columns:96px minmax(0,1fr);column-gap:16px;padding:24px 0 32px}
   .crop{grid-column:1;width:96px;height:96px}
   .s h3{grid-column:2;font-size:32px}
@@ -209,4 +212,5 @@ body:has(.lost){display:flex;flex-direction:column;min-height:100vh;min-height:1
 @media(scripting:none){body:has(.bar){padding-bottom:0}.bar{display:none}}
 @media(max-width:380px){header .in{gap:8px}header .logo{gap:6px;font-size:25px}}
 @media(max-width:350px){header .in{gap:4px}header .btn{padding:0 4px}header .logo{font-size:21px}header .logo svg{width:28px;height:28px}}
+@media(max-height:400px){html{scroll-padding-block:0}header{position:static}body:has(.bar){padding-bottom:0}.bar{display:none}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,::after{transition:none!important}}

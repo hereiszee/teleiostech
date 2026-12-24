@@ -1,6 +1,6 @@
 // The team (owners only) and your own account.
 import * as db from "./db.js";
-import { h, refill, ROLES, say, fail, swap, select, confirmSheet, form, draft, waiting, broken, busy } from "./ui.js";
+import { h, refill, fresh, ROLES, say, fail, swap, select, confirmSheet, form, draft, waiting, broken, busy } from "./ui.js";
 
 export const teamScreen = (page, me) => {
   const rows = h("tbody"), count = h("span", { class: "count" }), wait = h("div", {}, waiting());
@@ -14,7 +14,7 @@ export const teamScreen = (page, me) => {
   const change = (p, value) => {
     const show = v => { Object.assign(p, v === "off" ? { active: false } : { role: v, active: true }); draw(); };
     const save = v => db.setAccess(p.id, v === "off" ? { active: false } : { role: v, active: true });
-    if (p.id !== me.id) return swap({ was: now(p), value, show, save, told: v => v === "off" ? `${p.full_name} can’t see anything any more.` : `${p.full_name}: ${ROLES[v][0].toLowerCase()}.` });
+    if (p.id !== me.id) return swap({ key: "access:" + p.id, was: now(p), value, show, save, told: v => v === "off" ? `${p.full_name} can’t see anything any more.` : v === "pending" ? `${p.full_name} has no access yet.` : `${p.full_name}: ${ROLES[v][0].toLowerCase()}.` });
     // Your own access could shut you out, so that asks first. Anyone else's has an undo.
     confirmSheet("Change your own access?", "You may not be able to undo this yourself. Another owner can.", "Change it", async () => { await save(value); location.reload(); }, draw);
   };
@@ -28,7 +28,7 @@ export const teamScreen = (page, me) => {
   };
   const load = async () => {
     try {
-      people = await db.team(); wait.replaceChildren();
+      people = await fresh(db.team); wait.replaceChildren();
       people.sort((a, b) => (a.role !== "pending" || !a.active) - (b.role !== "pending" || !b.active) || b.active - a.active);
       draw();
     } catch (e) { people.length ? fail(e.message) : wait.replaceChildren(broken(e, load)); }
@@ -46,8 +46,8 @@ export const signOut = async button => busy(button, async () => {
   onPurpose = true; forget();
   try { await db.auth.signOut({ scope: "local" }); } catch { /* no signal: forgetting the login on this phone is what matters */ }
   localStorage.removeItem(db.SESSION);
-  location.replace(location.pathname); location.reload();
-}, "Signing out");
+  history.replaceState(null, "", location.pathname); location.reload();   // the next person starts on the list
+}, "Logging out");
 
 export const accountScreen = (page, me) => {
   page.classList.add("narrow");
@@ -57,6 +57,6 @@ export const accountScreen = (page, me) => {
       save: async v => { await db.rename(me.id, v.name); me.full_name = v.name; say("Name saved."); } }),
     form({ main: false, button: "Set password", fields: [{ name: "password", label: "New password", type: "password", required: "Type a new password.", max: 72, autocomplete: "new-password", hint: "At least 10 characters. Three or four random words work well.", test: s => s.length < 10 && "Make it at least 10 characters." }],
       save: async v => { await db.ask(db.auth.updateUser({ password: v.password })); page.querySelector("[name=password]").value = ""; say("Password set."); } }),
-    h("div", { class: "last" }, h("button", { type: "button", class: "btn", onclick: e => signOut(e.currentTarget) }, "Sign out"),
-      h("p", { class: "meta" }, "Signing out clears anything unsaved from this device.")));
+    h("div", { class: "last" }, h("button", { type: "button", class: "btn", onclick: e => signOut(e.currentTarget) }, "Log out"),
+      h("p", { class: "meta" }, "Logging out clears anything unsaved from this device.")));
 };

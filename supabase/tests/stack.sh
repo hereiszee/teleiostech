@@ -47,6 +47,6 @@ sql() { docker exec -i supabase_db_teleios-crm-test psql -U postgres -v ON_ERROR
 sql < "$here/../crm.sql" >/dev/null
 sql < "$here/../crm.sql" >/dev/null
 # Test only: lets the tests look at the truth behind the rules with the local admin key.
-sql -c 'grant all on all tables in schema public to service_role'
+sql -c 'grant all on all tables in schema public, private to service_role'
 "${cli[@]}" status --workdir "$dir" -o env > "$dir/env" 2>/dev/null
 echo "Local Supabase is up and crm.sql loaded twice. Keys are in $dir/env"

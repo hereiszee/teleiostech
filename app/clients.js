@@ -1,6 +1,6 @@
 // The list of clients, and adding one.
 import * as db from "./db.js";
-import { h, put, refill, STAGES, TECH, SERVICES, word, day, time, draft, form, select, stageTag, swap, waiting, broken, say } from "./ui.js";
+import { h, put, refill, STAGES, TECH, SERVICES, word, day, time, draft, form, fresh, select, stageTag, swap, waiting, broken, say } from "./ui.js";
 
 // What was loaded last, so that going back to the list is instant. Memory only: never saved.
 export const store = {
@@ -11,12 +11,23 @@ export const store = {
 const AT_ONCE = 200;
 const when = d => day(d) === day(new Date()) ? "Today " + time(d) : day(d).replace(" " + new Date().getFullYear(), "");
 const digits = s => s.replace(/\D/g, "");
+// Searching ignores capitals, accents and apostrophes, and how a phone number is spaced or whether
+// it was written with the country in front.
+const plain = s => s.normalize("NFD").replace(/[\p{M}'’‘ʼ`´]/gu, "").toLowerCase();
+const national = s => digits(s.replace(/\(0\)/, "")).replace(/^0+/, "");
+const rings = (typed, stored) => {
+  if (!stored) return false;
+  const q = digits(typed), t = national(typed), n = national(stored);
+  if (digits(stored).includes(q) || n.includes(q) || t.length > 4 && n.includes(t)) return true;
+  // "+44 7700..." for a number stored as "07700...": a country is one to three figures.
+  return /^\s*(\+|00)/.test(typed) && [1, 2, 3].some(k => t.length - k > 4 && n.startsWith(t.slice(k)));
+};
 
 export const listScreen = (page, me) => {
   const tech = me.role === "tech", sales = me.role === "sales", who = c => c.assigned_to === me.id ? "You" : db.nameOf(c.assigned_to);
   const count = h("span", { class: "count" }), title = h("h1", { tabindex: -1 }, "Clients ", count), body = h("div", {}, waiting()), found = h("p", { class: "sr", role: "status" });
   const unfinished = draft.get("new")?.values?.name;
-  put(page, title, unfinished && h("p", { class: "kept" }, h("a", { href: "#/new" }, `Finish adding ${unfinished}`), ". It isn’t saved yet."), body, found);
+  put(page, title, unfinished && h("p", { class: "kept" }, h("a", { href: "#/new" }, `Finish adding ${unfinished}, not saved yet`)), body, found);
 
   const columns = [
     ["name", "Name", c => c.name.toLowerCase()], ["business", "Business", c => c.business.toLowerCase()],
@@ -29,11 +40,11 @@ export const listScreen = (page, me) => {
     oninput: () => { store.search = search.value; fill(); }, onkeydown: e => { const only = rows.querySelectorAll("a"); if (e.key === "Enter" && only.length === 1) only[0].click(); } });
   const stages = h("div", { class: "filter", role: "group", "aria-label": "Show a stage" });
 
-  const move = (id, name, was, value) => swap({ was, value, told: v => `${name} moved to ${word(STAGES, v)}.`,
-    show: v => { store.patch(id, { stage: v }); if (page.isConnected) fill(); }, save: v => db.setStage(id, v) });
+  const move = (id, name, was, value) => swap({ key: "stage:" + id, was, value, name: v => word(STAGES, v), after: () => page.isConnected && load(), told: v => `${name} moved to ${word(STAGES, v)}.`,
+    show: v => { store.patch(id, { stage: v }); if (page.isConnected) fill(); }, save: (v, froms) => db.setStage(id, v, froms) });
   const line = c => h("tr", { onclick: e => { if (!e.target.closest("a,select") && !String(getSelection())) location.hash = `#/client/${c.id}`; } },
     h("td", {}, h("a", { href: `#/client/${c.id}`, "data-key": c.id }, h("span", { class: "name" }, c.name),
-      h("span", { class: "sub" }, [tech && TECH[c.client_tech?.status], c.business].filter(Boolean).join(" · ")))),
+      h("span", { class: "sub" }, [tech && TECH[c.client_tech?.status], me.role === "owner" && who(c), c.business].filter(Boolean).join(" · ")))),
     h("td", { class: "wide" }, c.business),
     h("td", {}, tech ? stageTag(c.stage) : select({ tag: true, label: `Stage of ${c.name}`, options: STAGES, value: c.stage, key: "stage-" + c.id, pick: v => move(c.id, c.name, c.stage, v) })),
     !sales && h("td", { class: "wide" }, who(c)),
@@ -41,8 +52,8 @@ export const listScreen = (page, me) => {
     h("td", { class: "wide" }, h("time", { datetime: c.updated_at }, when(c.updated_at))));
 
   const fill = () => {
-    const words = store.search.toLowerCase().split(/\s+/).filter(Boolean);
-    const hits = store.list.filter(c => { const s = `${c.name} ${c.business} ${c.phone} ${digits(c.phone)} ${c.email}`.toLowerCase(); return words.every(w => s.includes(w)); });
+    const words = plain(store.search).split(/\s+/).filter(Boolean), number = /^[\d\s()+.\/\u2010-\u2015-]+$/.test(store.search) && digits(store.search);
+    const hits = store.list.filter(c => { const s = plain(`${c.name} ${c.business} ${c.phone} ${digits(c.phone)} ${c.email}`); return words.every(w => s.includes(w)) || number && rings(store.search, c.phone); });
     const value = (columns.find(([by]) => by === store.sort) || columns.at(-1))[2], way = store.down ? -1 : 1;
     const shown = hits.filter(c => !store.stage || c.stage === store.stage).map(c => [value(c), c])
       .sort(([a], [b]) => way * (typeof a === "string" ? a.localeCompare(b) : a - b)).map(([, c]) => c);
@@ -52,7 +63,7 @@ export const listScreen = (page, me) => {
     refill(rows, (store.all ? shown : shown.slice(0, AT_ONCE)).map(line));
     table.hidden = !shown.length;
     more.replaceChildren(); put(more,
-      !shown.length && h("div", { class: "empty" }, h("p", {}, "Nobody matches that."), h("button", { type: "button", class: "btn", onclick: () => { store.search = search.value = ""; store.stage = ""; fill(); search.focus(); } }, "Show everyone")),
+      !shown.length && h("div", { class: "empty" }, h("p", {}, store.search.trim() ? "Nobody matches that." : "Nobody at this stage."), h("button", { type: "button", class: "btn", onclick: () => { store.search = search.value = ""; store.stage = ""; fill(); search.focus(); } }, "Show everyone")),
       !store.all && shown.length > AT_ONCE && h("button", { type: "button", class: "text", onclick: () => { store.all = true; fill(); } }, `Show all ${shown.length}`));
     count.textContent = shown.length === store.list.length ? shown.length : `${shown.length} of ${store.list.length}`;
     found.textContent = `${shown.length} shown`;
@@ -69,13 +80,19 @@ export const listScreen = (page, me) => {
   };
   const load = async () => {
     try {
-      const [list] = await Promise.all([db.clients(), db.loadNames()]);
+      const [list] = await fresh(() => Promise.all([db.clients(), db.loadNames()]));
       store.list = list;
       if (page.isConnected) draw();
-    } catch (e) { if (page.isConnected && !store.list) body.replaceChildren(broken(e, () => { body.replaceChildren(waiting()); load(); })); }
+    } catch (e) { if (page.isConnected && !store.list) {
+      const kept = draft.about().filter(d => d.client);
+      body.replaceChildren(broken(e, () => { body.replaceChildren(waiting()); load(); }));
+      put(body, kept.length && h("p", {}, "Not saved yet, and kept on this device:"), kept.map(d => h("p", { class: "kept" }, h("a", { href: `#/client/${d.client}` }, d.about))));
+    } }
   };
   if (store.list) {
     draw();
+    // The stage chosen before may be off the edge of the strip.
+    stages.querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     // Back from a client: the list where you left it, on the client you came from.
     const { from, scroll } = store;
     requestAnimationFrame(() => { scrollTo(0, scroll); if (from) rows.querySelector(`a[data-key="${from}"]`)?.focus({ preventScroll: true }); });
@@ -86,10 +103,10 @@ export const listScreen = (page, me) => {
 
 const phone = s => s && digits(s).length < 5 && "That number looks too short.";
 export const clientFields = [
-  { name: "name", label: "Name", required: "Who is it? A first name is enough.", max: 120, caps: "words", enter: "next" },
-  { name: "business", label: "Business", max: 160, caps: "words", enter: "next" },
-  { name: "phone", label: "Phone", type: "tel", max: 40, test: phone, enter: "next" },
-  { name: "email", label: "Email", type: "email", inputmode: "email", caps: "none", max: 254, enter: "next" },
+  { name: "name", label: "Name", required: "Who is it? A first name is enough.", max: 120, caps: "words" },
+  { name: "business", label: "Business", max: 160, caps: "words" },
+  { name: "phone", label: "Phone", type: "tel", max: 40, test: phone },
+  { name: "email", label: "Email", type: "email", inputmode: "email", caps: "none", max: 254 },
   { name: "services", label: "What do they want?", type: "checks", options: SERVICES },
   { name: "notes", label: "Notes", type: "area", max: 5000, hint: "The tech team can read these. Keep prices in the money section." }
 ];
@@ -97,9 +114,9 @@ export const clientFields = [
 export const addScreen = page => {
   page.classList.add("narrow");
   const f = form({
-    key: "new", fields: clientFields, button: "Add client",
-    save: (v, id) => db.addClient(id, v),
-    done: (v, id) => { location.replace(`#/client/${id}`); say(`${v.name} added.`); }
+    key: "new", fields: clientFields, button: "Add client", about: "The new client", place: "under Add",
+    save: (v, id, _, tries) => db.addClient(id, v, _, tries),
+    done: (v, id) => { if (page.isConnected) location.replace(`#/client/${id}`); say(`${v.name} added.`); }
   });
   page.append(h("h1", { tabindex: -1 }, "Add client"), f);
   // With a keyboard, start typing at once. On a phone that would throw the keyboard up unasked.

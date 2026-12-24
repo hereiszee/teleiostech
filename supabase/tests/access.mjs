@@ -225,6 +225,38 @@ await check("Sales B cannot save over sales A's client through save_client", asy
   const r = await rest(salesB, "POST", "rpc/save_client", { p_id: id, p_name: "x", p_business: "", p_phone: "", p_email: "", p_services: [], p_notes: "" });
   return denied(r) === true && (await one(`clients?id=eq.${id}`)).name === "Ada Client";
 });
+const details = (over = {}) => ({ name: "Ada Client", business: "Ada Ltd", phone: "", email: "", services: ["website"], notes: "", ...over });
+const saving = (id, v, was) => ({ p_id: id, p_name: v.name, p_business: v.business, p_phone: v.phone, p_email: v.email, p_services: v.services, p_notes: v.notes, ...(was && { p_was: was }) });
+await check("A save from an old copy of a client is refused and changes nothing", async () => {
+  const id = await newClient(salesA), opened = details(), mine = details({ business: "Mine" }), theirs = details({ phone: "999 888 7777", notes: "gate code 4411" });
+  await must(rest(owner, "POST", "rpc/save_client", saving(id, theirs, [opened])));
+  const r = await rest(salesA, "POST", "rpc/save_client", saving(id, mine, [opened]));
+  const now = await one(`clients?id=eq.${id}&select=business,phone,client_notes(body)`);
+  if (r.status !== 409 || r.code !== "PT409" || now.business !== "Ada Ltd" || now.phone !== "999 888 7777" || now.client_notes.body !== "gate code 4411") return { r, now };
+  await must(rest(salesA, "POST", "rpc/save_client", saving(id, { ...theirs, business: "Mine" }, [theirs])));
+  return (await one(`clients?id=eq.${id}`)).business === "Mine";
+});
+await check("Sending the same save twice is fine, and one that arrived unheard can be corrected", async () => {
+  const id = await newClient(salesA), first = details({ phone: "11111" }), second = details({ phone: "22222" });
+  for (let i = 0; i < 2; i++) await must(rest(salesA, "POST", "rpc/save_client", saving(id, first, [details()])));
+  await must(rest(salesA, "POST", "rpc/save_client", saving(id, second, [details(), first])));
+  return (await one(`clients?id=eq.${id}`)).phone === "22222" && (await rows(admin, `activity?client_id=eq.${id}&kind=eq.edited`)).length === 2;
+});
+await check("Of several saves from the same copy at the same moment, exactly one gets through", async () => {
+  const id = await newClient(salesA);
+  const rs = await Promise.all([1, 2, 3, 4, 5, 6].map(n => rest(n % 2 ? salesA : owner, "POST", "rpc/save_client", saving(id, details({ phone: "1000" + n, notes: "n" + n }), [details()]))));
+  const now = await one(`clients?id=eq.${id}&select=phone,client_notes(body)`);
+  return rs.filter(r => r.ok).length === 1 && rs.filter(r => r.status === 409).length === 5 && now.phone.at(-1) === now.client_notes.body.at(-1) || rs.map(r => r.status);
+});
+await check("Amounts, payments and notes are only replaced in the version that was opened", async () => {
+  const f = await fixture();
+  for (const [who, table, key, id, a, b] of [[owner, "client_money", "client_id", f.cid, { quoted: 1 }, { quoted: 2 }], [owner, "payments", "id", f.pay, { amount: 1 }, { amount: 2 }], [tech, "tech_notes", "id", f.note, { body: "a" }, { body: "b" }]]) {
+    const { updated_at } = await one(`${table}?${key}=eq.${id}`, who), save = v => rest(who, "PATCH", `${table}?${key}=eq.${id}&updated_at=eq.${encodeURIComponent(updated_at)}&select=${key}`, v, { Prefer: "return=representation" });
+    if ((await save(a)).data?.length !== 1 || (await save(b)).data?.length !== 0) return table;
+    const now = await one(`${table}?${key}=eq.${id}`), [k] = Object.keys(a); if (now[k] !== a[k]) return now;
+  }
+  return true;
+});
 for (const who of [pending, anon, off]) await check(`${who.name} cannot use add_client`, async () =>
   denied(await rest(who, "POST", "rpc/add_client", { p_id: uuid(), p_name: "x", p_business: "", p_phone: "", p_email: "", p_services: [], p_notes: "" })));
 await check("Sales sets the quote and monthly amount on their own client", async () => {
@@ -242,7 +274,7 @@ await check("Sales sees the commission but cannot change, clear or first set it,
   const m = await one(q); return m.commission_pct === 10 && m.quoted === 1000 && (await one(`client_money?client_id=eq.${bare}`)).commission_pct === null;
 });
 await check("Tech history leaves out money, sales and owner history has it", async () => {
-  const { cid } = await fixture(), areas = async who => [...new Set((await rows(who, `activity?client_id=eq.${cid}`)).map(a => a.area))].sort().join();
+  const { cid } = await fixture(), areas = async who => [...new Set((await rows(who, `history?client_id=eq.${cid}`)).map(a => a.area))].sort().join();
   const got = [await areas(tech), await areas(salesA), await areas(owner)];
   return got.join(" ") === "client,notes,tech client,money,notes,tech client,money,notes,tech" || got;
 });
@@ -251,6 +283,22 @@ await check("Tech cannot reach money by joining from the client, or through Grap
   const j = await one(`clients?id=eq.${cid}&select=name,client_money(*),payments(*)`, tech);
   const g = await call(tech, "POST", "/graphql/v1", { query: "{ paymentsCollection { edges { node { amount } } } client_moneyCollection { edges { node { quoted } } } }" });
   return !!j && !j.client_money && !j.payments.length && !/"(amount|quoted)":\s*"?\d/.test(JSON.stringify(g.data)) || j;
+});
+// Hiding rows one by one takes longer the more there are, so a hidden payment shows in how long the
+// answer takes. The plan has to say that the tables were never opened. The comment in front is there
+// because the database refuses to explain a query to anybody (see not_guessing).
+await check("Asking about money never opens a money table for tech, so the wait says nothing either", async () => {
+  const { cid } = await fixture(), money = /Scan.* on (payments|client_money|money_activity|activity_actor|\S*pay\S*)/;
+  const plan = (who, query) => sql(`begin; set local role authenticated; select set_config('request.jwt.claims', '{"sub":"${who.id}"}', true);\n/* */ explain (analyze, costs off, timing off) ${query}; rollback;`).split("\n").filter(l => money.test(l));
+  const embed = (table, col) => `select c.id, x.* from public.clients c left join lateral (select json_agg(y) from (select ${col} from public.${table} t where t.client_id = c.id) y) x on true where c.id = '${cid}'`;
+  for (const q of [embed("payments", "id"), embed("client_money", "quoted"), embed("history", "id"), `select id from public.payments where client_id = '${cid}'`, `select count(*) from public.history where client_id = '${cid}'`,
+    `update public.client_money set quoted = 1 where client_id = '${cid}'`, `delete from public.payments where client_id = '${cid}'`]) {
+    const [t, o] = [plan(tech, q), plan(owner, q)];
+    if (!t.length || !t.every(l => l.includes("never executed"))) return `tech: ${q}: ${t.join(" / ")}`;
+    if (o.every(l => l.includes("never executed"))) return `the test proves nothing, an owner opens nothing either: ${q}`;
+  }
+  const direct = await rest(owner, "GET", "payments?limit=1", undefined, { "Accept-Profile": "private" });
+  return !direct.ok || "the tables behind the views can be reached";
 });
 await check("A tech person who adds a client can write its first note, read it, but not change it", async () => {
   const id = await newClient(tech, { p_notes: "from tech" });
@@ -262,7 +310,7 @@ await check("Every action is logged with who did it", async () => {
   await must(rest(salesA, "PATCH", `clients?id=eq.${cid}`, { stage: "quoted" }));
   await must(rest(salesA, "PATCH", `clients?id=eq.${cid}`, { phone: "123" }));
   await must(rest(tech, "PATCH", `client_tech?client_id=eq.${cid}`, { status: "done" }));
-  const log = (await rows(admin, `activity?client_id=eq.${cid}&order=at`)).map(a => `${a.kind}:${[salesA, tech, owner].find(p => p.id === a.actor_id)?.name}`);
+  const log = (await rows(admin, `history?client_id=eq.${cid}&order=at`)).map(a => `${a.kind}:${[salesA, tech, owner].find(p => p.id === a.actor_id)?.name}`);
   const stage = await one(`activity?client_id=eq.${cid}&kind=eq.stage`);
   const want = "created:salesA notes_edited:salesA tech_note:tech money_edited:owner payment:salesA stage:salesA edited:salesA tech_status:tech";
   return log.join(" ") === want && stage.detail.from === "new_lead" && stage.detail.to === "quoted" || log;
@@ -278,7 +326,7 @@ await check("Money leaves no trace on the client that tech could notice", async 
   await must(rest(owner, "PATCH", `payments?id=eq.${pay}`, { amount: 11 }));
   await must(rest(owner, "DELETE", `payments?id=eq.${id}`));
   await must(rest(salesA, "PATCH", `client_money?client_id=eq.${cid}`, { quoted: 12 }));
-  return before.length > 9 && (await see()) === before && (await rows(owner, `activity?client_id=eq.${cid}&area=eq.money`)).length === 6;
+  return before.length > 9 && (await see()) === before && (await rows(owner, `history?client_id=eq.${cid}&area=eq.money`)).length === 6;
 });
 await check("Tech cannot tell a client with money entries from one without, by ids, order, counts or Postgres's own columns", async () => {
   // The same visible steps on both, with money going on between them on the first only.
@@ -288,14 +336,14 @@ await check("Tech cannot tell a client with money entries from one without, by i
     await must(rest(salesA, "PATCH", `clients?id=eq.${id}`, { stage: step }));
     await must(rest(tech, "POST", "tech_notes", { client_id: id, body: step }));
   }
-  const look = async (id, order) => (await rows(tech, `activity?client_id=eq.${id}${order}`));
-  for (const order of ["", "&order=at", "&order=at.desc,id.desc"]) {
+  let from = "activity"; const look = async (id, order) => (await rows(tech, `${from}?client_id=eq.${id}${order}`));
+  for (from of ["activity", "history"]) for (const order of ["", "&order=at", "&order=at.desc,id.desc"]) {
     const [a, b] = [await look(rich, order), await look(poor, order)], said = l => l.map(x => x.kind + JSON.stringify(x.detail)), words = l => (order ? said(l) : said(l).sort()).join();   // unasked, any order will do
     if (a.length !== 8 || words(a) !== words(b)) return `differ with "${order}": ${words(a)} / ${words(b)}`;
     if (![...a, ...b].every(x => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab]/.test(x.id))) return `ids say something: ${a.map(x => x.id)}`;
     if (Object.keys(a[0]).sort().join() !== "actor_id,area,at,client_id,detail,id,kind") return Object.keys(a[0]);
   }
-  for (const t of ["activity", "clients", "tech_notes", "client_notes", "client_tech", "profiles"]) for (const col of ["ctid", "xmin", "cmin", "xmax", "tableoid"]) {
+  for (const t of ["activity", "history", "payments", "client_money", "clients", "tech_notes", "client_notes", "client_tech", "profiles"]) for (const col of ["ctid", "xmin", "cmin", "xmax", "tableoid"]) {
     const r = await rest(tech, "GET", `${t}?select=${col}&limit=1`); if (r.ok) return `${t}.${col} can be read: ${JSON.stringify(r.data)}`;
   }
   const refused = await rest(tech, "GET", `activity?client_id=eq.${rich}&order=ctid`); return !refused.ok || "can sort by position on disk";
@@ -310,7 +358,7 @@ await check("Nobody can ask the database to guess how many rows a table has", as
   const guess = (who, table, prefer, extra = "") => new Promise((done, no) => request(`${env.API_URL}/rest/v1/${table}?select=*${extra}`, { headers: { apikey: env.PUBLISHABLE_KEY, ...(who.token && { Authorization: `Bearer ${who.token}` }), Prefer: prefer } },
     r => { r.resume(); done(r.statusCode >= 400 && r.statusCode < 416 && !/\/\d/.test(r.headers["content-range"] || "") || `${who.name} on ${table} with ${prefer}: ${r.statusCode} ${r.headers["content-range"]}`); }).on("error", no).end());
   const leaks = [];
-  for (const who of [owner, salesB, tech, pending, anon]) for (const t of table)
+  for (const who of [owner, salesB, tech, pending, anon]) for (const t of [...table, "history"])
     for (const prefer of [["count=planned"], ["count=planned", "return=minimal"], ["return=minimal", "count=planned"]]) leaks.push(await guess(who, t, prefer));
   leaks.push(await guess(tech, "payments", ["count=planned"], "&amount=gt.5"), await guess(tech, "clients", ["count=planned"], ",payments!inner(*)"));
   const bad = leaks.filter(x => x !== true); return !bad.length || `${bad.length} of ${leaks.length} answered, such as ${bad.slice(0, 2).join(" and ")}`;
@@ -330,6 +378,25 @@ await check("Zero, negative and nameless entries are refused", async () => {
   return !(await rest(salesA, "POST", "payments", { client_id: cid, amount: 0 })).ok
     && !(await rest(salesA, "POST", "payments", { client_id: cid, amount: -5 })).ok
     && !(await rest(salesA, "POST", "clients", { name: "  " })).ok;
+});
+await check("Names nobody could read are refused: only blanks, invisible marks, control characters, text turned backwards", async () => {
+  const through = [], bad = ["\n", "\t\t", "\u00a0", "\u200b", "\u200b \u2060", "\u202e", "\ufeff", "\u3164", "Ada\nClient", "Ada\u202eClient", "Ada\u2066Client", "Ada\u0007"];
+  const { cid } = await fixture();
+  for (const v of bad) {
+    if ((await rest(salesA, "POST", "rpc/add_client", { p_id: uuid(), p_name: v, p_business: "", p_phone: "", p_email: "", p_services: [], p_notes: "" })).ok) through.push(["client", v]);
+    if ((await rest(salesA, "PATCH", `profiles?id=eq.${salesA.id}`, { full_name: v })).ok) through.push(["profile", v]);
+    if (!/^Ada/.test(v) && (await rest(tech, "POST", "tech_notes", { client_id: cid, body: v })).ok) through.push(["note", v]);
+  }
+  if (through.length) return through.map(t => JSON.stringify(t));
+  for (const p_name of ["José Álvarez", "O’Brien", "李小龍", "Анна", "نور\u200cا", "👩\u200d💻 Studio", "3"]) await newClient(salesA, { p_name });
+  await must(rest(tech, "POST", "tech_notes", { client_id: cid, body: "two\nlines\tand a tab" }));
+  const odd = await must(call(admin, "POST", "/auth/v1/admin/users", { email: `odd-${run}@example.com`, password, email_confirm: true, user_metadata: { full_name: "Eve\n\u202eLast" } }));
+  return (await one(`profiles?id=eq.${odd.id}`)).full_name === "Eve Last";
+});
+await check("What a client wants is a short flat list", async () => {
+  const id = await newClient(salesA), set = services => rest(salesA, "PATCH", `clients?id=eq.${id}`, { services });
+  for (const s of [Array(6).fill("website"), Array(20000).fill("website"), [["website"], ["app"]], ["website", null]]) if ((await set(s)).ok) return s.slice(0, 3);
+  await must(set([])); return (await set(["it_support", "cloud_email", "website", "app", "automation"])).ok;
 });
 await check("Amounts that are not numbers and dates that are not days are refused, from sales and from owners", async () => {
   const { cid, pay } = await fixture(), through = [];
@@ -383,6 +450,36 @@ await check("The last owner's login cannot be deleted, but one of two can", asyn
     if ((await rest(admin, "DELETE", `profiles?id=eq.${solo.id}`)).ok) return "deleted the last owner's profile";
     return (await one(`profiles?id=eq.${solo.id}`))?.role === "owner" && (await call(admin, "GET", `/auth/v1/admin/users/${solo.id}`)).ok;
   } finally { for (const p of bosses) await must(rest(admin, "PATCH", `profiles?id=eq.${p.id}`, { role: "owner" })); }
+});
+await check("Running crm.sql on the first version of the database moves everything across, repairs what the new rules refuse, and loses nothing", async () => {
+  const { cid } = await fixture(), before = await rows(admin, `history?client_id=eq.${cid}&order=at`), total = (await rows(admin, "history?select=id")).length, paid = (await rows(admin, "payments?select=id")).length;
+  // Puts the database back to how the first version had it, then upgrades, in a transaction that is thrown away.
+  const out = sql(`begin;
+    drop view public.history, public.payments, public.client_money;
+    alter table private.payments set schema public; alter table private.client_money set schema public;
+    alter table public.activity drop constraint activity_area_check, add constraint activity_area_check check (area in ('client','notes','tech','money'));
+    insert into public.activity (id, client_id, actor_id, area, kind, detail, at) select id, client_id, actor_id, 'money', kind, detail, at from private.money_activity;
+    drop table private.money_activity cascade;
+    create or replace function private.log(cid uuid, in_area text, what text, info jsonb) returns void language sql security definer set search_path = '' as
+      'insert into public.activity (client_id, actor_id, area, kind, detail) values (cid, auth.uid(), in_area, what, info)';
+    drop function public.save_client(uuid,text,text,text,text,public.service_kind[],text,jsonb);
+    create function public.save_client(p_id uuid, p_name text, p_business text, p_phone text, p_email text, p_services public.service_kind[], p_notes text) returns void language sql as 'select';
+    alter table public.clients drop constraint clients_name_readable, drop constraint clients_services_check;
+    alter table public.tech_notes drop constraint tech_notes_body_readable;
+    update public.clients set name = E'Ada\\nClient', services = array_fill('website'::public.service_kind, array[40]) where id = '${cid}';
+    update public.tech_notes set body = E'\\u200b' where client_id = '${cid}';
+    ${file("crm.sql").replace(/^(begin|commit);$/gm, "")}
+    select 'lines=' || count(*) from public.history where client_id = '${cid}' and id in (${before.map(a => `'${a.id}'`)});
+    select 'money=' || count(*) from private.money_activity where client_id = '${cid}';
+    select 'left=' || count(*) from public.activity where area = 'money';
+    select 'all=' || (count(*) >= ${total}) from public.history;
+    select 'paid=' || count(*) from public.payments;
+    select 'client=' || name || cardinality(services) from public.clients where id = '${cid}';
+    select 'note=' || body from public.tech_notes where client_id = '${cid}';
+    select 'functions=' || count(*) from pg_proc where proname = 'save_client';
+    rollback;`);
+  const want = [`lines=${before.length}`, `money=${before.filter(a => a.area === "money").length}`, "left=0", "all=true", `paid=${paid}`, "client=Ada Client1", "note=(empty)", "functions=1"];
+  return want.every(w => out.split("\n").includes(w)) || out.split("\n").filter(l => l.includes("="));
 });
 await check("Running crm.sql again gives nobody a role, and owners.sql only ever makes the first owners", async () => {
   const founders = await Promise.all(["one", "two", "three"].map(n => call(admin, "POST", "/auth/v1/admin/users", { email: `founder-${n}@example.com`, password, email_confirm: true })));

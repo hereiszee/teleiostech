@@ -11,6 +11,9 @@
 
 begin;
 
+-- The private schema is not reachable through the API.
+create schema if not exists private;
+
 -- 1. TYPES ------------------------------------------------------------------------------------
 
 do $$
@@ -79,8 +82,19 @@ create table if not exists public.tech_notes (
   updated_at timestamptz not null default now()
 );
 
--- Money has its own tables, so hiding it from the tech role is a matter of rows, not columns.
-create table if not exists public.client_money (
+-- Money has its own tables, and they are out of the API's reach. The app sees them through the views
+-- of the same names in section 4, which shut before a single row is looked at. Section 4 says why.
+-- They used to be in the public schema, so move them if they still are. Everything in them comes along.
+do $$
+declare t text;
+begin
+  foreach t in array array['client_money','payments'] loop
+    if exists (select 1 from pg_class where oid = to_regclass('public.' || t) and relkind = 'r') then
+      execute format('alter table public.%I set schema private', t);
+    end if;
+  end loop;
+end $$;
+create table if not exists private.client_money (
   client_id      uuid primary key references public.clients (id) on delete cascade,
   quoted         numeric(12,2),
   monthly        numeric(12,2),
@@ -88,7 +102,7 @@ create table if not exists public.client_money (
   updated_at     timestamptz not null default now()
 );
 
-create table if not exists public.payments (
+create table if not exists private.payments (
   id          uuid primary key default gen_random_uuid(),
   client_id   uuid not null references public.clients (id) on delete cascade,
   amount      numeric(12,2) not null,
@@ -101,6 +115,7 @@ create table if not exists public.payments (
 
 -- The history. Written only by the triggers below. actor_id is empty only when a change was
 -- made from the Supabase dashboard rather than by a signed-in person.
+-- Lines about money are in a table of their own, private.money_activity, for the same reason.
 create table if not exists public.activity (
   id        uuid primary key default gen_random_uuid(),
   client_id uuid not null references public.clients (id) on delete cascade,
@@ -122,13 +137,30 @@ begin
   end if;
 end $$;
 
+create table if not exists private.money_activity (
+  id        uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.clients (id) on delete cascade,
+  actor_id  uuid references public.profiles (id),
+  kind      text not null,
+  detail    jsonb not null default '{}',
+  at        timestamptz not null default clock_timestamp()
+);
+-- Money lines written before money_activity existed move across, ids and times and all.
+insert into private.money_activity (id, client_id, actor_id, kind, detail, at)
+  select id, client_id, actor_id, kind, detail, at from public.activity where area = 'money'
+  on conflict (id) do nothing;
+delete from public.activity where area = 'money';
+alter table public.activity
+  drop constraint if exists activity_area_check,
+  add constraint activity_area_check check (area in ('client','notes','tech'));
+
 -- 'NaN' counts as larger than every number and 'infinity' is a valid date, so both need an upper limit.
-alter table public.client_money
+alter table private.client_money
   drop constraint if exists client_money_quoted_check,
   drop constraint if exists client_money_monthly_check,
   add constraint client_money_quoted_check  check (quoted  >= 0 and quoted  < 'Infinity'),
   add constraint client_money_monthly_check check (monthly >= 0 and monthly < 'Infinity');
-alter table public.payments
+alter table private.payments
   drop constraint if exists payments_amount_check,
   drop constraint if exists payments_paid_on_check,
   add constraint payments_amount_check  check (amount > 0 and amount < 'Infinity'),
@@ -139,15 +171,53 @@ create index if not exists clients_created_by  on public.clients (created_by);
 create index if not exists clients_assigned_to on public.clients (assigned_to);
 create index if not exists tech_notes_client   on public.tech_notes (client_id, created_at desc);
 create index if not exists tech_notes_author   on public.tech_notes (author_id);
-create index if not exists payments_client     on public.payments (client_id, paid_on desc);
-create index if not exists payments_recorder   on public.payments (recorded_by);
+create index if not exists payments_client     on private.payments (client_id, paid_on desc);
+create index if not exists payments_recorder   on private.payments (recorded_by);
 create index if not exists activity_client     on public.activity (client_id, at desc, id desc);
 create index if not exists activity_actor      on public.activity (actor_id);
+create index if not exists money_activity_client on private.money_activity (client_id, at desc, id desc);
+create index if not exists money_activity_actor  on private.money_activity (actor_id);
+
+-- A name is one line with something to see in it. Control characters, and the marks that make text
+-- run backwards, are taken out. Null when nothing visible is left: spaces that take up no room
+-- are not a name.
+create or replace function private.tidy_name(t text) returns text
+language sql immutable set search_path = '' as $$
+  select btrim(line) from regexp_replace(t, '[\u0001-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]+', ' ', 'g') line
+  where line ~ '[^\s\u00a0\u00ad\u034f\u061c\u115f\u1160\u1680\u180e\u2000-\u200f\u202f\u205f-\u206f\u2800\u3000\u3164\ufeff\uffa0]'
+$$;
+
+-- Anything already saved that the rules below would refuse is put right first, or the person
+-- editing it next would be stuck. The history keeps what it said before.
+update public.clients set name = coalesce(private.tidy_name(name), 'No name')
+  where name is distinct from private.tidy_name(name) and (private.tidy_name(name) is null or btrim(name) <> private.tidy_name(name));
+update public.profiles set full_name = coalesce(private.tidy_name(full_name), 'New person')
+  where full_name is distinct from private.tidy_name(full_name) and (private.tidy_name(full_name) is null or btrim(full_name) <> private.tidy_name(full_name));
+update public.tech_notes set body = '(empty)' where private.tidy_name(body) is null;
+update public.clients set services = array(select distinct s from unnest(services) s where s is not null order by s)
+  where cardinality(services) > 5 or array_ndims(services) > 1 or array_position(services, null) is not null;
+
+-- These spell the pattern out, because a check that calls a function needs everyone to be allowed to call it.
+do $$
+declare
+  c record;
+  unseen  constant text := '\s\u00a0\u00ad\u034f\u061c\u115f\u1160\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\u3164\ufeff\uffa0';
+  control constant text := '\u0001-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069';
+begin
+  for c in select * from (values ('clients', 'name', true), ('profiles', 'full_name', true), ('tech_notes', 'body', false)) v(tab, col, one_line)
+  loop
+    execute format('alter table public.%1$I drop constraint if exists %2$I, add constraint %2$I check (%3$I ~ %4$L%5$s)',
+      c.tab, c.tab || '_' || c.col || '_readable', c.col, '[^' || unseen || ']',
+      case when c.one_line then format(' and %I !~ %L', c.col, '[' || control || ']') else '' end);
+  end loop;
+end $$;
+-- A short, flat list: at most one of each of the five things in service_kind.
+alter table public.clients
+  drop constraint if exists clients_services_check,
+  add constraint clients_services_check check (cardinality(services) <= 5 and coalesce(array_ndims(services), 1) = 1 and array_position(services, null) is null);
 
 -- 3. WHO IS ASKING ----------------------------------------------------------------------------
 
--- The private schema is not reachable through the API.
-create schema if not exists private;
 revoke all on schema private from public, anon, authenticated;
 grant usage on schema private to authenticated, service_role;
 
@@ -172,12 +242,13 @@ $$;
 create or replace function private.people_on_my_clients() returns setof uuid
 language sql stable security definer set search_path = '' as $$
   with mine as (select id, assigned_to, created_by from public.clients where assigned_to = (select auth.uid())),
-  lines as (select a.actor_id, a.kind, a.detail from public.activity a join mine on a.client_id = mine.id)
+  lines as (select a.actor_id, a.kind, a.detail from public.activity a join mine on a.client_id = mine.id
+    union all select m.actor_id, m.kind, m.detail from private.money_activity m join mine on m.client_id = mine.id)
   select auth.uid()
   union select assigned_to from mine
   union select created_by from mine
   union select n.author_id from public.tech_notes n join mine on n.client_id = mine.id
-  union select p.recorded_by from public.payments p join mine on p.client_id = mine.id
+  union select p.recorded_by from private.payments p join mine on p.client_id = mine.id
   union select actor_id from lines
   -- "passed them from one person to another", "added this client for"
   union select (detail ->> k)::uuid from lines, unnest(array['from','to','for']) k where kind in ('created','reassigned')
@@ -206,7 +277,34 @@ begin
   return null;
 end $$;
 
--- 4. STAMPS AND GUARDS ------------------------------------------------------------------------
+-- 4. MONEY, AS THE APP SEES IT ----------------------------------------------------------------
+
+-- The rules in section 10 already hide these rows from tech. That is not enough: hiding them one by
+-- one takes longer the more there are, and tech could tell from the wait whether a client has paid.
+-- The condition here mentions no column, so Postgres settles it once, and when the answer is no it
+-- never opens the table. (The same condition in a policy is tried on every row.) access.mjs checks
+-- that the tables stay unopened. security_invoker: each person's own permissions and rules apply.
+create or replace function private.sees_money() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select coalesce(private.my_role() in ('owner','sales'), false)
+$$;
+
+create or replace view public.client_money with (security_invoker = true) as
+  select client_id, quoted, monthly, commission_pct, updated_at from private.client_money
+  where current_user not in ('authenticated', 'anon') or (select private.sees_money());
+
+create or replace view public.payments with (security_invoker = true) as
+  select id, client_id, amount, paid_on, note, recorded_by, created_at, updated_at from private.payments
+  where current_user not in ('authenticated', 'anon') or (select private.sees_money());
+
+-- The whole history of a client, which is what the app reads.
+create or replace view public.history with (security_invoker = true) as
+  select id, client_id, actor_id, area, kind, detail, at from public.activity
+  union all
+  select id, client_id, actor_id, 'money', kind, detail, at from private.money_activity
+  where current_user not in ('authenticated', 'anon') or (select private.sees_money());
+
+-- 5. STAMPS AND GUARDS ------------------------------------------------------------------------
 
 create or replace function private.on_auth_user() returns trigger
 language plpgsql security definer set search_path = '' as $$
@@ -214,8 +312,8 @@ begin
   if tg_op = 'INSERT' then
     insert into public.profiles (id, email, full_name)
     values (new.id, coalesce(new.email, ''),
-      coalesce(nullif(btrim(left(new.raw_user_meta_data ->> 'full_name', 80)), ''),
-               nullif(btrim(left(split_part(new.email, '@', 1), 80)), ''), 'New person'))
+      coalesce(private.tidy_name(left(new.raw_user_meta_data ->> 'full_name', 80)),
+               private.tidy_name(left(split_part(new.email, '@', 1), 80)), 'New person'))
     on conflict (id) do nothing;
   else
     update public.profiles set email = coalesce(new.email, '') where id = new.id;
@@ -337,14 +435,17 @@ begin
   return new;
 end $$;
 
--- 5. HISTORY ----------------------------------------------------------------------------------
+-- 6. HISTORY ----------------------------------------------------------------------------------
 
 create or replace function private.log(cid uuid, in_area text, what text, info jsonb) returns void
 language sql security definer set search_path = '' as $$
   -- When a client is deleted its rows go with it, and there is nothing left to log against.
   insert into public.activity (client_id, actor_id, area, kind, detail)
   select cid, auth.uid(), in_area, what, info
-  where exists (select 1 from public.clients where id = cid);
+  where in_area <> 'money' and exists (select 1 from public.clients where id = cid);
+  insert into private.money_activity (client_id, actor_id, kind, detail)
+  select cid, auth.uid(), what, info
+  where in_area = 'money' and exists (select 1 from public.clients where id = cid);
 $$;
 
 -- {"phone": ["old", "new"]} for each listed field that changed.
@@ -360,7 +461,7 @@ declare diff jsonb;
 begin
   if tg_op = 'INSERT' then
     insert into public.client_tech (client_id) values (new.id);
-    insert into public.client_money (client_id) values (new.id);
+    insert into private.client_money (client_id) values (new.id);
     perform private.log(new.id, 'client', 'created',
       case when new.assigned_to <> new.created_by then jsonb_build_object('for', new.assigned_to) else '{}' end);
     return null;
@@ -424,7 +525,7 @@ begin
   return null;
 end $$;
 
--- 6. TRIGGERS ---------------------------------------------------------------------------------
+-- 7. TRIGGERS ---------------------------------------------------------------------------------
 
 create or replace trigger crm_new_user   after insert on auth.users for each row execute function private.on_auth_user();
 create or replace trigger crm_user_email after update of email on auth.users for each row
@@ -434,24 +535,24 @@ create or replace trigger guard before update on public.profiles               f
 create or replace trigger guard_delete before delete on public.profiles        for each row execute function private.guard_profile_delete();
 create or replace trigger guard before insert or update on public.clients      for each row execute function private.guard_client();
 create or replace trigger stamp before insert or update on public.tech_notes   for each row execute function private.stamp_tech_note();
-create or replace trigger stamp before insert or update on public.payments     for each row execute function private.stamp_payment();
+create or replace trigger stamp before insert or update on private.payments     for each row execute function private.stamp_payment();
 create or replace trigger touch before insert or update on public.client_notes for each row execute function private.touch();
 create or replace trigger touch before update on public.client_tech            for each row execute function private.touch();
-create or replace trigger guard before update on public.client_money           for each row execute function private.guard_money();
+create or replace trigger guard before update on private.client_money           for each row execute function private.guard_money();
 
 create or replace trigger log after insert or update on public.clients                for each row execute function private.log_client();
 create or replace trigger log after insert or update on public.client_notes           for each row execute function private.log_child();
 create or replace trigger log after update on public.client_tech                      for each row execute function private.log_child();
-create or replace trigger log after update on public.client_money                     for each row execute function private.log_child();
+create or replace trigger log after update on private.client_money                     for each row execute function private.log_child();
 create or replace trigger log after insert or update or delete on public.tech_notes   for each row execute function private.log_child();
-create or replace trigger log after insert or update or delete on public.payments     for each row execute function private.log_child();
+create or replace trigger log after insert or update or delete on private.payments     for each row execute function private.log_child();
 
 -- Logins that existed before this file was first run.
 insert into public.profiles (id, email, full_name)
-select id, coalesce(email, ''), coalesce(nullif(left(split_part(email, '@', 1), 80), ''), 'New person') from auth.users
+select id, coalesce(email, ''), coalesce(private.tidy_name(left(split_part(email, '@', 1), 80)), 'New person') from auth.users
 on conflict (id) do nothing;
 
--- 7. SAVING A CLIENT AND ITS NOTES TOGETHER ---------------------------------------------------
+-- 8. SAVING A CLIENT AND ITS NOTES TOGETHER ---------------------------------------------------
 
 -- Both run with the caller's own permissions, so every rule below applies to them.
 create or replace function public.add_client(
@@ -466,49 +567,70 @@ begin
   end if;
 end $$;
 
+-- p_was is what the person was looking at when they started typing: a list of the versions this save
+-- may replace, usually one, each as {name, business, phone, email, services, notes}. If somebody
+-- else has saved something different since, nothing is written and the app is told so (PT409).
+-- A save whose reply got lost can be sent again: what is already there is not somebody else's.
+drop function if exists public.save_client(uuid,text,text,text,text,public.service_kind[],text);
 create or replace function public.save_client(
   p_id uuid, p_name text, p_business text, p_phone text, p_email text,
-  p_services public.service_kind[], p_notes text
+  p_services public.service_kind[], p_notes text, p_was jsonb default null
 ) returns void language plpgsql security invoker set search_path = '' as $$
+declare
+  now_there jsonb;
 begin
-  update public.clients
-  set name = p_name, business = p_business, phone = p_phone, email = p_email, services = p_services
-  where id = p_id;
+  -- The lock makes two people saving the same client at the same moment take turns. The notes are
+  -- read in a second statement, so that it sees what the one before has just saved.
+  select jsonb_build_object('name', c.name, 'business', c.business, 'phone', c.phone, 'email', c.email, 'services', to_jsonb(c.services))
+    into now_there from public.clients c where c.id = p_id for update;
   if not found then
     raise exception 'You cannot change this client.' using errcode = '42501';
   end if;
+  now_there := now_there || jsonb_build_object('notes', coalesce((select n.body from public.client_notes n where n.client_id = p_id), ''));
+  if now_there = jsonb_build_object('name', p_name, 'business', p_business, 'phone', p_phone, 'email', p_email, 'services', to_jsonb(p_services), 'notes', p_notes) then
+    return;
+  end if;
+  if p_was is not null and not exists (select 1 from jsonb_array_elements(p_was) seen where seen = now_there) then
+    raise sqlstate 'PT409' using message = 'Someone else changed this client in the meantime.';
+  end if;
+  update public.clients
+  set name = p_name, business = p_business, phone = p_phone, email = p_email, services = p_services
+  where id = p_id;
   insert into public.client_notes (client_id, body) values (p_id, p_notes)
   on conflict (client_id) do update set body = excluded.body;
 end $$;
 
--- 8. PERMISSIONS ------------------------------------------------------------------------------
+-- 9. PERMISSIONS ------------------------------------------------------------------------------
 
 -- Start from nothing, whatever this project hands out by default.
 revoke all on public.profiles, public.clients, public.client_notes, public.client_tech,
-  public.tech_notes, public.client_money, public.payments, public.activity from public, anon, authenticated;
+  public.tech_notes, public.activity, public.client_money, public.payments, public.history,
+  private.client_money, private.payments, private.money_activity from public, anon, authenticated;
 revoke all on all functions in schema private from public, anon, authenticated;
 revoke all on function public.people(), public.add_client(uuid,text,text,text,text,public.service_kind[],text,uuid),
-  public.save_client(uuid,text,text,text,text,public.service_kind[],text) from public, anon, authenticated;
+  public.save_client(uuid,text,text,text,text,public.service_kind[],text,jsonb) from public, anon, authenticated;
 -- Tables added to this schema later start closed to people who are not signed in.
 alter default privileges in schema public revoke all on tables from anon;
 alter default privileges in schema public revoke all on sequences from anon;
 
-grant execute on function private.my_role(), private.is_my_client(uuid), private.can_hold_clients(uuid),
+grant execute on function private.my_role(), private.sees_money(), private.is_my_client(uuid), private.can_hold_clients(uuid),
   private.keep_one_owner(uuid), private.not_guessing() to authenticated, service_role;
 grant execute on function public.people(), public.add_client(uuid,text,text,text,text,public.service_kind[],text,uuid),
-  public.save_client(uuid,text,text,text,text,public.service_kind[],text) to authenticated;
+  public.save_client(uuid,text,text,text,text,public.service_kind[],text,jsonb) to authenticated;
 
 -- Reading is granted column by column, because a grant on the whole table includes Postgres's own
 -- hidden columns (ctid, xmin), and those show gaps where rows are hidden.
 do $$
 declare t text;
 begin
-  foreach t in array array['profiles','clients','client_notes','client_tech','tech_notes','client_money','payments','activity']
+  foreach t in array array['public.profiles','public.clients','public.client_notes','public.client_tech','public.tech_notes','public.activity',
+    'private.client_money','private.payments','private.money_activity']
   loop
-    execute format('grant select (%s) on public.%I to authenticated',
-      (select string_agg(quote_ident(column_name), ', ') from information_schema.columns where table_schema = 'public' and table_name = t), t);
+    execute format('grant select (%s) on %s to authenticated',
+      (select string_agg(quote_ident(attname), ', ') from pg_attribute where attrelid = t::regclass and attnum > 0 and not attisdropped), t);
   end loop;
 end $$;
+grant select on public.client_money, public.payments, public.history to authenticated;
 -- Columns left out here (created_by, author_id, recorded_by, every date stamp) cannot be sent at all.
 grant update (full_name, role, active) on public.profiles to authenticated;
 grant delete, insert (id, name, business, phone, email, services, assigned_to),
@@ -516,37 +638,40 @@ grant delete, insert (id, name, business, phone, email, services, assigned_to),
 grant insert (client_id, body), update (body) on public.client_notes to authenticated;
 grant update (status) on public.client_tech to authenticated;
 grant delete, insert (id, client_id, body), update (body) on public.tech_notes to authenticated;
-grant update (quoted, monthly, commission_pct) on public.client_money to authenticated;
-grant delete, insert (id, client_id, amount, paid_on, note), update (amount, paid_on, note) on public.payments to authenticated;
+grant update (quoted, monthly, commission_pct) on public.client_money, private.client_money to authenticated;
+grant delete, insert (id, client_id, amount, paid_on, note), update (amount, paid_on, note) on public.payments, private.payments to authenticated;
 
--- 9. ROW LEVEL SECURITY -----------------------------------------------------------------------
+-- 10. ROW LEVEL SECURITY ----------------------------------------------------------------------
 
 alter table public.profiles     enable row level security;
 alter table public.clients      enable row level security;
 alter table public.client_notes enable row level security;
 alter table public.client_tech  enable row level security;
 alter table public.tech_notes   enable row level security;
-alter table public.client_money enable row level security;
-alter table public.payments     enable row level security;
+alter table private.client_money enable row level security;
+alter table private.payments     enable row level security;
 alter table public.activity     enable row level security;
+alter table private.money_activity enable row level security;
 
 -- Clear this file's policies so that running it again replaces them.
 do $$
 declare p record;
 begin
-  for p in select policyname, tablename from pg_policies where schemaname = 'public' and tablename in
-    ('profiles','clients','client_notes','client_tech','tech_notes','client_money','payments','activity')
-  loop execute format('drop policy %I on public.%I', p.policyname, p.tablename); end loop;
+  for p in select policyname, schemaname, tablename from pg_policies where (schemaname, tablename) in
+    (('public','profiles'),('public','clients'),('public','client_notes'),('public','client_tech'),('public','tech_notes'),('public','activity'),
+     ('private','client_money'),('private','payments'),('private','money_activity'))
+  loop execute format('drop policy %I on %I.%I', p.policyname, p.schemaname, p.tablename); end loop;
 end $$;
 
 -- Every table: no guessed row counts. The comparison is true for every row, so it hides nothing.
 do $$
 declare t text;
 begin
-  foreach t in array array['profiles','clients','client_notes','client_tech','tech_notes','client_money','payments','activity']
+  foreach t in array array['public.profiles','public.clients','public.client_notes','public.client_tech','public.tech_notes','public.activity',
+    'private.client_money','private.payments','private.money_activity']
   loop
-    execute format('create policy "no guessing" on public.%I as restrictive for select to authenticated using (%I is distinct from private.not_guessing())',
-      t, case when t in ('profiles','clients') then 'id' else 'client_id' end);
+    execute format('create policy "no guessing" on %s as restrictive for select to authenticated using (%I is distinct from private.not_guessing())',
+      t, case when t in ('public.profiles','public.clients') then 'id' else 'client_id' end);
   end loop;
 end $$;
 
@@ -620,31 +745,39 @@ create policy "tech deletes own" on public.tech_notes for delete to authenticate
 
 -- client_money: nothing for tech. Sales set amounts on their own clients; guard_money keeps them
 -- off the commission.
-create policy "owner reads"   on public.client_money for select to authenticated using ((select private.my_role()) = 'owner');
-create policy "sales reads"   on public.client_money for select to authenticated
+create policy "owner reads"   on private.client_money for select to authenticated using ((select private.my_role()) = 'owner');
+create policy "sales reads"   on private.client_money for select to authenticated
   using ((select private.my_role()) = 'sales' and private.is_my_client(client_id));
-create policy "owner updates" on public.client_money for update to authenticated
+create policy "owner updates" on private.client_money for update to authenticated
   using ((select private.my_role()) = 'owner') with check ((select private.my_role()) = 'owner');
-create policy "sales updates" on public.client_money for update to authenticated
+create policy "sales updates" on private.client_money for update to authenticated
   using ((select private.my_role()) = 'sales' and private.is_my_client(client_id))
   with check ((select private.my_role()) = 'sales' and private.is_my_client(client_id));
 
 -- payments: nothing for tech. Sales can record one, only an owner can correct or remove one.
-create policy "owner reads"   on public.payments for select to authenticated using ((select private.my_role()) = 'owner');
-create policy "sales reads"   on public.payments for select to authenticated
+create policy "owner reads"   on private.payments for select to authenticated using ((select private.my_role()) = 'owner');
+create policy "sales reads"   on private.payments for select to authenticated
   using ((select private.my_role()) = 'sales' and private.is_my_client(client_id));
-create policy "owner adds"    on public.payments for insert to authenticated with check ((select private.my_role()) = 'owner');
-create policy "sales adds"    on public.payments for insert to authenticated
+create policy "owner adds"    on private.payments for insert to authenticated with check ((select private.my_role()) = 'owner');
+create policy "sales adds"    on private.payments for insert to authenticated
   with check ((select private.my_role()) = 'sales' and private.is_my_client(client_id) and recorded_by = (select auth.uid()));
-create policy "owner updates" on public.payments for update to authenticated
+create policy "owner updates" on private.payments for update to authenticated
   using ((select private.my_role()) = 'owner') with check ((select private.my_role()) = 'owner');
-create policy "owner deletes" on public.payments for delete to authenticated using ((select private.my_role()) = 'owner');
+create policy "owner deletes" on private.payments for delete to authenticated using ((select private.my_role()) = 'owner');
 
--- activity: read only for everyone. Tech does not see lines about money.
+-- activity: read only for everyone.
 create policy "owner reads"   on public.activity for select to authenticated using ((select private.my_role()) = 'owner');
 create policy "sales reads"   on public.activity for select to authenticated
   using ((select private.my_role()) = 'sales' and private.is_my_client(client_id));
 create policy "tech reads"    on public.activity for select to authenticated
-  using ((select private.my_role()) = 'tech' and area <> 'money');
+  using ((select private.my_role()) = 'tech');
+
+-- money_activity: read only, and nothing for tech.
+create policy "owner reads"   on private.money_activity for select to authenticated using ((select private.my_role()) = 'owner');
+create policy "sales reads"   on private.money_activity for select to authenticated
+  using ((select private.my_role()) = 'sales' and private.is_my_client(client_id));
 
 commit;
+
+-- Tells the API that functions and tables may have changed.
+notify pgrst, 'reload schema';

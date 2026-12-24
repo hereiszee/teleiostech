@@ -121,7 +121,7 @@ const asOwner = async () => {
   p.expectTrouble = true; await p.context().setOffline(true); await p.locator("#offline").waitFor();
   ok("the offline notice is part of the page, and the bar says so too", await p.evaluate(() => { const n = document.getElementById("offline").getBoundingClientRect(); return scrollY === 0 && n.bottom <= document.querySelector("h1").getBoundingClientRect().top; }) && await p.locator("#bar #off").isVisible());
   await uncovered(p, "offline"); await p.setViewportSize({ width: 320, height: 420 }); await uncovered(p, "offline, a small phone with little room left"); ok("the bar still fits a small phone", await p.evaluate(() => [...document.querySelectorAll("#bar nav > :not([hidden])")].every(a => a.scrollWidth <= a.clientWidth + 1 && a.getBoundingClientRect().right <= innerWidth))); await shot(p, "phone-4a-offline-small"); await p.setViewportSize(sizes.phone);
-  await btn(p, "Add client").click(); await p.locator(".err", { hasText: "kept on this phone" }).waitFor(); ok("offline says so and keeps the typing", await p.inputValue("[name=name]") === "Priya Raman");
+  await btn(p, "Add client").click(); await p.locator(".err", { hasText: "kept on this device" }).waitFor(); ok("offline says so and keeps the typing", await p.inputValue("[name=name]") === "Priya Raman");
   await p.evaluate(() => scrollTo(0, 9999)); await shot(p, "phone-4-offline");
   ok("scrolled down, the notice is gone and the bar still says offline", await p.evaluate(() => scrollY > 0 && document.getElementById("offline").getBoundingClientRect().bottom <= 0 && document.getElementById("off").getBoundingClientRect().bottom <= innerHeight));
   await p.setViewportSize({ width: 390, height: 500 }); await p.evaluate(() => scrollTo(0, 400)); const notes = () => p.locator("[name=notes]").evaluate(e => Math.round(e.getBoundingClientRect().top)), at = await notes();
@@ -140,21 +140,21 @@ const asOwner = async () => {
   await choose(p, "Stage", "Quoted"); await told(p, "Moved to quoted");
   // a failure is shown and put back
   p.expectTrouble = true; await p.route("**/rest/v1/clients*", r => r.request().method() === "PATCH" ? r.abort() : r.fallback());
-  await choose(p, "Stage", "Paid"); await p.locator("#alarm", { hasText: "Not changed" }).waitFor();
+  await choose(p, "Stage", "Paid"); await p.locator("#alarm", { hasText: "This may not have changed" }).waitFor();
   ok("a failed stage change is put back and explained", await shows(p, "Stage") === "Quoted"); await shot(p, "phone-6-stage-failed");
   await p.setViewportSize({ width: 360, height: 440 }); await uncovered(p, "a client, with an error showing"); await p.setViewportSize(sizes.phone);
   await p.unrouteAll(); p.expectTrouble = false; await p.click("#alarm button");
   await p.context().setOffline(true); await p.locator("#off").waitFor(); await p.context().setOffline(false); await p.locator("#notice .slab").waitFor(); ok("back online with nothing waiting: just says so", await p.locator("#notice p").innerText() === "Back online.");
   p.expectTrouble = true; await p.context().setOffline(true); await p.locator("#off").waitFor(); await choose(p, "Stage", "Paid"); await p.locator("#alarm", { hasText: "Not changed" }).waitFor(); await p.context().setOffline(false); await told(p, "Your last change wasn’t made, so make it again."); ok("back online after a change that failed: says it wasn’t made", await shows(p, "Stage") === "Quoted"); p.expectTrouble = false; await p.click("#notice button");
   // money, all from the keyboard once a form is open
-  await btn(p, "Edit amounts").click(); await p.fill("[name=quoted]", "1,200"); await p.fill("[name=commission_pct]", "10"); await shot(p, "phone-7-amounts"); await p.keyboard.press("Enter"); await told(p, "Amounts saved"); ok("Enter saves a form, and focus goes back to its button", await focused(p) === "Edit amounts");
+  await btn(p, "Edit amounts").click(); await p.fill("[name=quoted]", "1,200"); await p.keyboard.press("Enter"); ok("the Next key goes to the next field", await focused(p) === "monthly"); await p.fill("[name=commission_pct]", "10%"); await shot(p, "phone-7-amounts"); await p.keyboard.press("Enter"); await told(p, "Amounts saved"); ok("and on the last field it saves, and focus goes back to its button", await focused(p) === "Edit amounts");
   await p.fill("textarea[name=body]", "Half a no");
   for (const [amount, note] of [["400", "Deposit"], ["99.50", ""]]) { await btn(p, "Record a payment").click(); await p.fill("[name=amount]", amount); await p.fill("[name=note]", note); if (note) await shot(p, "phone-7b-payment"); await btn(p, "Add payment").click(); await told(p, `$${amount} recorded`); }
   ok("a half-typed note is still there after saving something else", await p.inputValue("textarea[name=body]") === "Half a no");
   const m = await part(p, "money").innerText();
   ok("money adds up: received $499.50, $700.50 to come, commission $49.95", m.includes("$499.50") && m.includes("$700.50") && m.includes("$49.95")); await part(p, "money").scrollIntoViewIfNeeded(); await shot(p, "phone-8-money");
   await btn(p, "Record a payment").click(); await p.fill("[name=amount]", "abc"); await btn(p, "Add payment").click(); await p.locator(".problem:visible").first().waitFor(); ok("a payment that isn’t a number is refused", true);
-  await p.locator("[name=amount]").focus(); await p.keyboard.press("Escape"); await told(p, "Not saved"); ok("Escape cancels and focus goes back", await p.locator("[name=amount]").count() === 0 && await focused(p) === "Record a payment");
+  await p.locator("[name=amount]").focus(); await p.keyboard.press("Escape"); await told(p, "Changes discarded"); ok("Escape cancels and focus goes back", await p.locator("[name=amount]").count() === 0 && await focused(p) === "Record a payment");
   await btn(p, "Undo").click(); ok("undo brings back what was typed", await p.inputValue("[name=amount]") === "abc"); await btn(p, "Cancel").click();
   // the reply to a save is lost: pressing again must not record it twice
   p.expectTrouble = true; let lost = false;
@@ -186,7 +186,7 @@ const asSales = async () => {
   await p.fill("[name=name]", "Samuel Reid"); await btn(p, "Save name").click(); await told(p, "Name saved"); ok("changes own name", true);
   await p.fill("[name=password]", "ninechars"); await btn(p, "Set password").click(); await p.locator(".problem:visible", { hasText: "at least 10" }).waitFor(); ok("a password under 10 characters is refused", true);
   await p.fill("[name=password]", password + "x"); await btn(p, "Set password").click(); await told(p, "Password set"); ok("changes own password", true);
-  await btn(p, "Sign out").click(); await h1(p, "Log in"); ok("signs out, nothing left on the phone", await p.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("teleios-crm")).length) === 0);
+  await btn(p, "Log out").click(); await h1(p, "Log in"); ok("signs out, nothing left on the phone", await p.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("teleios-crm")).length) === 0);
 };
 
 // Goes through every field from the keyboard; nothing fixed or sticky may lie over the one in use.
@@ -229,7 +229,7 @@ const asPending = async (o) => {
   ok("the stage filters stay on one line", (await o.locator(".filter").boundingBox()).height <= 46);
   await choose(o, "Stage of Ruth Vance", "Contacted"); await told(o, "Ruth Vance moved to contacted"); await shot(o, "phone-41b-moved"); await btn(o, "Undo").click(); await told(o, "moved to new lead");
   ok("changes a stage from the list, with an undo", (await adm("GET", "/rest/v1/clients?name=eq.Ruth%20Vance&select=stage"))[0].stage === "new_lead" && await shows(o, "Stage of Ruth Vance") === "New lead");
-  o.expectTrouble = true; await o.route("**/rest/v1/clients*", r => r.request().method() === "PATCH" ? r.abort() : r.fallback()); await choose(o, "Stage of Ruth Vance", "Paid"); await o.locator("#alarm", { hasText: "Not changed" }).waitFor(); ok("a failed one is put back", await shows(o, "Stage of Ruth Vance") === "New lead"); await o.unrouteAll(); o.expectTrouble = false; await o.click("#alarm button");
+  o.expectTrouble = true; await o.route("**/rest/v1/clients*", r => r.request().method() === "PATCH" ? r.abort() : r.fallback()); await choose(o, "Stage of Ruth Vance", "Paid"); await o.locator("#alarm", { hasText: "This may not have changed" }).waitFor(); ok("a failed one is put back", await shows(o, "Stage of Ruth Vance") === "New lead"); await o.unrouteAll(); o.expectTrouble = false; await o.click("#alarm button");
   await o.fill("#search", "0207946"); ok("search finds by phone number", await people().count() >= 5);
   await o.fill("#search", "featherstone"); ok("search narrows the list", await people().count() === 1); await o.fill("#search", "zzz"); await shot(o, "phone-42-no-match"); await btn(o, "Show everyone").click();
   await o.locator(".filter button", { hasText: "Declined" }).click(); ok("filters by stage", await people().count() === 1 && await o.locator("h1").innerText() === "Clients 1 of 7"); await o.locator(".filter button", { hasText: "All" }).click();
@@ -312,8 +312,8 @@ const endings = async () => {
   let p = await typed(); await expire(p); await p.route("**/auth/v1/token*", r => r.abort()); await p.reload(); await p.waitForTimeout(2500); ok("a login that needs renewing with no way through is not an ending: typing is kept", (await left(p)).length === 2); await p.unrouteAll();
   await p.reload(); await h1(p, "Add client"); ok("and it carries on once there is", await p.inputValue("[name=name]") === "Secret Lead"); await p.context().close();
   p = await typed(); await revoke(p); await expire(p); await p.reload(); await h1(p, "Log in"); await p.waitForTimeout(300); await gone(p, "ended elsewhere, found on opening");
-  p = await typed(); await revoke(p); await expire(p); await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true }))); await h1(p, "Log in"); await p.waitForTimeout(300); await gone(p, "ended elsewhere, found while open");
-  p = await typed(); const tab = await p.context().newPage(); await tab.goto(SITE + "/app/#/account"); await h1(tab, "Account"); await btn(tab, "Sign out").click(); await h1(tab, "Log in"); await p.waitForTimeout(500);
+  p = await typed(); await revoke(p); await expire(p); await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true }))); await h1(p, "Log in"); await p.waitForTimeout(300); ok("and the message says that unsaved typing was cleared", (await p.locator("#alarm").innerText()).includes("anything that wasn’t saved has been cleared")); await gone(p, "ended elsewhere, found while open");
+  p = await typed(); const tab = await p.context().newPage(); await tab.goto(SITE + "/app/#/account"); await h1(tab, "Account"); await btn(tab, "Log out").click(); await h1(tab, "Log in"); await p.waitForTimeout(500);
   ok("signing out in one tab closes the other", await p.locator("#email").isVisible()); await gone(p, "signed out in another tab");
   p = await typed(); await adm("PATCH", `/rest/v1/profiles?id=eq.${leaver.id}`, { active: false }); await p.reload(); await h1(p, "switched off"); await gone(p, "switched off");
   await adm("PATCH", `/rest/v1/profiles?id=eq.${leaver.id}`, { active: true });
@@ -338,6 +338,156 @@ const onDesk = async () => {
   const n = await open("desk"); await adm("PATCH", `/rest/v1/profiles?id=eq.${pending.id}`, { role: "pending" }); await login(n, pending); await h1(n, "Waiting"); await shot(n, "desk-10-waiting");
 };
 
+// === two people, bad signal, odd input: nothing is lost, and nothing is said that isn't so ===
+const API_CLIENTS = "**/rest/v1/clients*", isPatch = r => r.request().method() === "PATCH", pause = ms => new Promise(r => setTimeout(r, ms));
+const make = async (name, over = {}) => (await adm("POST", "/rest/v1/clients", { name, created_by: owner.id, assigned_to: owner.id, services: [], ...over }))[0].id;
+const row = async (table, q) => (await adm("GET", `/rest/v1/${table}?${q}`))[0];
+const visit = async (page, id) => { await page.goto(`${SITE}/app/#/client/${id}`); await page.locator(".facts").first().waitFor(); await page.locator(".history li").first().waitFor(); };
+const ready = async (who, size = "desk", extra) => { const p = await open(size, extra); await login(p, who); await h1(p, "Clients"); await p.locator(".clients tbody tr").first().waitFor(); return p; };
+const editDetails = page => part(page, "details").getByRole("button", { name: "Edit", exact: true }).click();
+// The first matching request arrives, but its answer never comes back.
+const loseReply = async (page, url, method = "POST") => { let done = false; page.expectTrouble = true; await page.route(url, async r => { if (!done && r.request().method() === method) { done = true; await r.fetch(); await r.abort(); } else await r.fallback(); }); };
+let second;
+
+const together = async () => {
+  current = "two people"; second = await person("ola", "Ola Berg", "owner"); const id = await make("Shared Client", { business: "Before", phone: "111 222 3333" });
+  const a = await ready(owner), b = await ready(second); await visit(a, id); await visit(b, id); a.expectTrouble = true;
+  await editDetails(a); await a.fill("section [name=business]", "Typed by A");
+  await editDetails(b); await b.fill("section [name=phone]", "999 888 7777"); await b.fill("section [name=notes]", "Gate code 4411"); await btn(b, "Save").click(); await told(b, "Details saved");
+  await btn(a, "Save").click(); await a.locator("form .err", { hasText: "Someone else changed this" }).waitFor(); await shot(a, "desk-20-conflict");
+  let c = await row("clients", `id=eq.${id}&select=*,client_notes(body)`);
+  ok("a save from an old copy is refused, says why, and what was typed is still there", c.phone === "999 888 7777" && c.client_notes.body === "Gate code 4411" && c.business === "Before" && await a.inputValue("section [name=business]") === "Typed by A");
+  await a.setViewportSize({ width: 390, height: 844 }); await a.locator("form .err:visible").scrollIntoViewIfNeeded(); await shot(a, "phone-80-conflict"); await a.setViewportSize(sizes.desk);
+  await btn(a, "Load the latest").click(); await a.locator(".facts", { hasText: "Gate code 4411" }).waitFor(); ok("and loading the latest shows what they saved", await a.locator(".facts", { hasText: "999 888 7777" }).count() === 1);
+  await editDetails(a); await a.fill("section [name=business]", "Typed by A"); await btn(a, "Save").click(); await told(a, "Details saved"); c = await row("clients", `id=eq.${id}`); ok("after which it saves", c.business === "Typed by A" && c.phone === "999 888 7777");
+  // amounts, a note, a payment
+  await btn(a, "Edit amounts").click(); await a.fill("[name=monthly]", "99"); await adm("PATCH", `/rest/v1/client_money?client_id=eq.${id}`, { quoted: 5000 }); await btn(a, "Save amounts").click(); await a.locator("form .err", { hasText: "Someone else changed this" }).waitFor();
+  const m = await row("client_money", `client_id=eq.${id}`); ok("amounts are not saved over somebody else’s", m.quoted === 5000 && m.monthly === null); await btn(a, "Load the latest").click(); await part(a, "money").getByText("$5,000").first().waitFor();
+  await adm("POST", "/rest/v1/tech_notes", { client_id: id, body: "first", author_id: owner.id }); await adm("POST", "/rest/v1/payments", { client_id: id, amount: 250.25, recorded_by: owner.id }); await a.reload(); await visit(a, id);
+  await part(a, "tech").locator(".acts").getByRole("button", { name: "Edit" }).click(); await a.fill(".slot textarea", "mine"); await adm("PATCH", `/rest/v1/tech_notes?client_id=eq.${id}`, { body: "theirs" }); await btn(a, "Save note").click(); await a.locator(".slot form .err", { hasText: "Someone else changed this" }).waitFor(); ok("nor is a tech note", (await row("tech_notes", `client_id=eq.${id}`)).body === "theirs"); await btn(a, "Load the latest").click(); await part(a, "tech").getByText("theirs").waitFor();
+  await btn(a, "Edit the $250.25 payment").click(); await a.fill("[name=amount]", "1"); await adm("PATCH", `/rest/v1/payments?client_id=eq.${id}`, { note: "cheque" }); await btn(a, "Save payment").click(); await a.locator(".slot form .err", { hasText: "Someone else changed this" }).waitFor(); ok("nor a payment", (await row("payments", `client_id=eq.${id}`)).amount === 250.25); await btn(a, "Load the latest").click();
+  // undo and stages
+  await visit(a, id); await choose(a, "Stage", "Contacted"); await told(a, "Moved to contacted"); await adm("PATCH", `/rest/v1/clients?id=eq.${id}`, { stage: "paid" }); await btn(a, "Undo").click(); await a.locator("#alarm", { hasText: "Someone else changed it first. It’s now paid." }).waitFor();
+  ok("undo leaves a newer change by somebody else alone, and shows it", (await row("clients", `id=eq.${id}`)).stage === "paid" && await shows(a, "Stage") === "Paid"); await shot(a, "desk-21-undo-refused");
+  await choose(b, "Stage", "Declined"); await b.locator("#alarm", { hasText: "It’s now paid" }).waitFor(); ok("a stage change from an old copy is refused as well", (await row("clients", `id=eq.${id}`)).stage === "paid" && await shows(b, "Stage") === "Paid");
+  await choose(a, "Tech work", "Done"); await told(a, "Tech work is done"); await adm("PATCH", `/rest/v1/client_tech?client_id=eq.${id}`, { status: "waiting_on_client" }); await btn(a, "Undo").click(); await a.locator("#alarm", { hasText: "It’s now waiting on client" }).waitFor(); ok("and the same goes for tech work", (await row("client_tech", `client_id=eq.${id}`)).status === "waiting_on_client");
+  // deleted by one while the other has it open
+  await editDetails(b); await b.fill("section [name=business]", "Too late"); await b.fill("textarea[name=body]", "Too late as well"); await adm("DELETE", `/rest/v1/clients?id=eq.${id}`); b.expectTrouble = true;
+  const said = [["Save", "form .err"], ["Add note", "form .err"]]; for (const [name] of said) { await btn(b, name).click(); await b.locator("form", { has: btn(b, name) }).locator(".err", { hasText: "This client has been deleted, or isn’t one of yours any more." }).waitFor(); }
+  ok("saving on a deleted client says that, and keeps the typing on the page", await b.inputValue("section [name=business]") === "Too late"); await choose(b, "Stage", "Quoted"); await b.locator("#alarm", { hasText: "This client has been deleted" }).waitFor(); ok("so does changing its stage", true);
+  await a.context().close(); await b.context().close();
+};
+
+const amounts = async () => {
+  current = "amounts"; const id = await make("Money Client"), p = await ready(owner); await visit(p, id); await adm("PATCH", `/rest/v1/client_money?client_id=eq.${id}`, { quoted: 1200, commission_pct: 10 }); await p.reload(); await visit(p, id);
+  const now = async () => { const m = await row("client_money", `client_id=eq.${id}`); return [m.quoted, m.monthly, m.commission_pct].join(); }, wrong = [];
+  await btn(p, "Edit amounts").click();
+  for (const v of ["2k", "1.5k", "1e5", "TBC", "1200 or 1500", "-5", "1,20", "1.234", "12,3456", "1 or 2", "$", "50%"]) { await p.fill("[name=quoted]", v); await btn(p, "Save amounts").click(); await p.locator("#f-quoted-p:visible", { hasText: "Type an amount" }).waitFor({ timeout: 1500 }).catch(() => wrong.push(v)); if (await now() !== "1200,,10") wrong.push(v + " saved"); }
+  ok("anything that is not plainly an amount is refused, and never saved or cleared", !wrong.length, wrong.join("; ")); await shot(p, "desk-22-amount-refused"); await p.fill("[name=quoted]", "1200"); await p.fill("[name=commission_pct]", "ten"); await btn(p, "Save amounts").click(); await p.locator("#f-commission_pct-p:visible", { hasText: "Type a percentage" }).waitFor(); ok("nor is a commission", await now() === "1200,,10"); await p.fill("[name=commission_pct]", "12.5%");
+  await p.fill("[name=quoted]", ""); await btn(p, "Save amounts").click(); await p.locator("#f-quoted-p:visible", { hasText: "This was $1,200. To clear it, press Save amounts again." }).waitFor(); ok("emptying an amount asks first, and the field put right stops complaining", await now() === "1200,,10" && await p.locator("#f-commission_pct-p").isHidden()); await shot(p, "desk-23-amount-clearing"); await btn(p, "Save amounts").click(); await told(p, "Amounts saved"); ok("and pressing again clears it", await now() === ",,12.5");
+  for (const [typed, want] of [["$1,234.50", 1234.5], ["£ 1,200,000", 1200000], ["99.5", 99.5], [" 1200 ", 1200]]) { await btn(p, "Edit amounts").click(); await p.fill("[name=quoted]", typed); await btn(p, "Save amounts").click(); await told(p, "Amounts saved"); await p.click("#notice button"); if ((await row("client_money", `client_id=eq.${id}`)).quoted !== want) wrong.push(typed); } ok("commas, a currency symbol and two decimals are fine", !wrong.length, wrong.join("; "));
+  await btn(p, "Record a payment").click(); await p.fill("[name=amount]", "2k"); await btn(p, "Add payment").click(); await p.locator("#f-amount-p:visible", { hasText: "Type an amount" }).waitFor(); ok("a payment of “2k” is not recorded", !await row("payments", `client_id=eq.${id}`)); await p.fill("[name=amount]", "400"); await btn(p, "Add payment").click(); await told(p, "$400 recorded");
+  await btn(p, "Edit amounts").click(); await p.fill("[name=monthly]", "0"); await btn(p, "Save amounts").click(); await told(p, "Amounts saved"); ok("a monthly amount of nothing does not hide what is still to come", /Still to come\s+\$800/.test(await p.locator(".sums").innerText()) && !(await p.locator(".sums").innerText()).includes("Every month"));
+  await btn(p, "Edit amounts").click(); await p.fill("[name=monthly]", "50"); await btn(p, "Save amounts").click(); await told(p, "Amounts saved"); ok("and with a real one it says why it isn’t worked out", (await p.locator(".sums").innerText()).includes("Not worked out")); await shot(p, "desk-24-sums");
+  // lists stay up to date around an open form
+  await btn(p, "Edit the $400 payment").click(); await p.fill("[name=note]", "half"); await btn(p, "Record a payment").click(); await p.locator(".slot form", { has: btn(p, "Add payment") }).locator("[name=amount]").fill("777"); await btn(p, "Add payment").click(); await told(p, "$777 recorded");
+  ok("a new payment shows up while another is being edited, and the typing stays", await part(p, "money").locator(".log > li").count() === 2 && await p.inputValue("[name=note]") === "half"); await adm("PATCH", `/rest/v1/payments?client_id=eq.${id}&amount=eq.400`, { amount: 401 }); await btn(p, "Remove the $777 payment").click(); await btn(p, "Remove payment").click(); await told(p, "Payment removed"); ok("and a removed one goes", await part(p, "money").locator(".log > li").count() === 1);
+  ok("the focus stays in the section after removing something", await p.evaluate(() => !!document.activeElement.closest("section[aria-labelledby=s-money]")));
+  await p.locator(".slot form", { has: btn(p, "Save payment") }).getByRole("button", { name: "Cancel" }).click(); ok("cancelling shows the row as it is now, not as it was", await btn(p, "Edit the $401 payment").count() === 1);
+  await p.fill("textarea[name=body]", "one"); await btn(p, "Add note").click(); await told(p, "Note added"); await part(p, "tech").locator(".acts").getByRole("button", { name: "Edit" }).click(); await p.locator("textarea[name=body]").first().fill("two"); await btn(p, "Add note").click(); await part(p, "tech").locator(".log > li").nth(1).waitFor({ timeout: 3000 }).catch(() => {}); ok("the same goes for tech notes", await part(p, "tech").locator(".log > li").count() === 2);
+  await adm("DELETE", `/rest/v1/clients?id=eq.${id}`); await p.context().close();
+};
+
+const lostReplies = async () => {
+  current = "lost replies"; const id = await make("Lost Client"), p = await ready(owner); await visit(p, id);
+  await loseReply(p, "**/rest/v1/payments*"); await btn(p, "Record a payment").click(); await p.fill("[name=amount]", "500"); await btn(p, "Add payment").click(); await p.locator("form .err", { hasText: "This may not have saved." }).waitFor(); await shot(p, "desk-25-may-not-have-saved"); await p.fill("[name=amount]", "50"); await btn(p, "Add payment").click(); await told(p, "$50 recorded"); await p.unrouteAll();
+  const pays = await adm("GET", `/rest/v1/payments?client_id=eq.${id}`); ok("a payment corrected before the second try is saved as corrected, once", pays.length === 1 && pays[0].amount === 50, JSON.stringify(pays.map(x => x.amount))); ok("and what it says is what is there", (await p.locator(".sums").innerText()).includes("$50"));
+  await loseReply(p, "**/rest/v1/tech_notes*"); await p.fill("textarea[name=body]", "First words"); await btn(p, "Add note").click(); await p.locator("form .err:visible").waitFor(); await p.fill("textarea[name=body]", "Better words"); await btn(p, "Add note").click(); await told(p, "Note added"); await p.unrouteAll(); const notes = await adm("GET", `/rest/v1/tech_notes?client_id=eq.${id}`); ok("so is a tech note", notes.length === 1 && notes[0].body === "Better words");
+  await loseReply(p, "**/rpc/save_client"); await editDetails(p); await p.fill("section [name=phone]", "111 111"); await btn(p, "Save").click(); await p.locator("form .err:visible").waitFor(); await p.fill("section [name=phone]", "222 222"); await btn(p, "Save").click(); await told(p, "Details saved"); await p.unrouteAll(); ok("and details, which are not taken for somebody else’s", (await row("clients", `id=eq.${id}`)).phone === "222 222");
+  await loseReply(p, "**/rest/v1/client_money*", "PATCH"); await btn(p, "Edit amounts").click(); await p.fill("[name=quoted]", "10"); await btn(p, "Save amounts").click(); await p.locator("form .err:visible").waitFor(); await p.fill("[name=quoted]", "20"); await btn(p, "Save amounts").click(); await told(p, "Amounts saved"); await p.unrouteAll(); ok("and amounts", (await row("client_money", `client_id=eq.${id}`)).quoted === 20);
+  await loseReply(p, "**/rpc/add_client"); await p.click("nav >> text=Add"); await p.fill("[name=name]", "Lost Reply"); await p.fill("[name=phone]", "11111"); await btn(p, "Add client").last().click(); await p.locator("form .err:visible").waitFor(); await p.fill("[name=phone]", "22222"); await p.fill("[name=notes]", "Wants a call Friday"); await p.locator("form button.main").click(); await told(p, "Lost Reply added"); await p.unrouteAll();
+  const added = await adm("GET", "/rest/v1/clients?name=eq.Lost%20Reply&select=id,phone,client_notes(body)"); ok("a new client is added once, with what was typed last", added.length === 1 && added[0].phone === "22222" && added[0].client_notes?.body === "Wants a call Friday", JSON.stringify(added));
+  // sales may not correct a payment, so they are told what was recorded
+  await adm("PATCH", `/rest/v1/clients?id=eq.${id}`, { assigned_to: other.id }); await adm("DELETE", `/rest/v1/payments?client_id=eq.${id}`); const s = await ready(other); await visit(s, id); await loseReply(s, "**/rest/v1/payments*"); await btn(s, "Record a payment").click(); await s.fill("[name=amount]", "500"); await btn(s, "Add payment").click(); await s.locator("form .err:visible").waitFor(); await s.fill("[name=amount]", "50"); await btn(s, "Add payment").click();
+  await s.locator("#alarm", { hasText: "$500" }).waitFor(); ok("sales are told that the first amount is the one recorded", (await s.locator("#alarm").innerText()).includes("was recorded the first time you pressed") && (await s.locator(".sums").innerText()).includes("$500")); await shot(s, "desk-26-first-amount-stands"); await s.context().close();
+  // while it is saving
+  await visit(p, id); await p.route("**/rpc/save_client", async r => { await pause(700); await r.fallback(); }); await editDetails(p); await p.fill("section [name=business]", "Slow"); await btn(p, "Save").click(); await btn(p, "Cancel").click({ force: true }).catch(() => {}); await p.keyboard.press("Escape");
+  ok("while it is saving, cancel waits and nothing more can be typed", await p.locator("section [name=business]").evaluate(e => e.readOnly).catch(() => false) && await p.locator("#notice .slab").count() === 0); await told(p, "Details saved"); await p.unrouteAll();
+  // left the page before it failed
+  await p.route("**/rest/v1/tech_notes*", async r => { if (r.request().method() !== "POST") return r.fallback(); await pause(600); await r.abort(); }); await p.fill("textarea[name=body]", "Sent on the way out"); await btn(p, "Add note").click(); await p.click("nav >> text=Clients"); await p.locator("#alarm", { hasText: "The tech note on Lost Client may not have been saved." }).waitFor(); ok("a save that fails after you left is still mentioned", (await p.locator("#alarm").innerText()).includes("It’s kept on their page.")); await shot(p, "desk-27-failed-elsewhere"); await p.unrouteAll();
+  await visit(p, id); ok("and is there when you go back", await p.inputValue("textarea[name=body]") === "Sent on the way out");
+  for (const x of [id, added[0].id]) await adm("DELETE", `/rest/v1/clients?id=eq.${x}`); await p.context().close();
+};
+
+const quickStages = async () => {
+  current = "quick changes"; const id = await make("Quick Client", { stage: "contacted" }), p = await ready(owner); const stage = async () => (await row("clients", `id=eq.${id}`)).stage; p.expectTrouble = true;
+  const settled = async (label, page = p) => { await page.waitForTimeout(1500); return [STAGE[await shows(page, label)], await stage()]; }, STAGE = { "New lead": "new_lead", Contacted: "contacted", Quoted: "quoted", Paid: "paid", Declined: "declined" };
+  await visit(p, id); let n = 0; await p.route(API_CLIENTS, async r => { if (isPatch(r) && !n++) await pause(700); await r.fallback(); }); await choose(p, "Stage", "Declined"); await choose(p, "Stage", "Paid"); let [seen, saved] = await settled("Stage"); ok("two quick changes end on the second, even if the first is slow", seen === "paid" && saved === "paid", `${seen}, ${saved}`); await p.unrouteAll();
+  n = 0; await p.route(API_CLIENTS, async r => { if (isPatch(r) && !n++) { await pause(400); await r.abort(); } else await r.fallback(); }); await choose(p, "Stage", "Quoted"); await choose(p, "Stage", "Contacted"); [seen, saved] = await settled("Stage"); ok("if the first fails, the second still counts", seen === saved && saved === "contacted", `${seen}, ${saved}`); await p.unrouteAll();
+  n = 0; await p.route(API_CLIENTS, async r => { if (isPatch(r) && n++) await r.abort(); else await r.fallback(); }); await choose(p, "Stage", "Quoted"); await choose(p, "Stage", "Paid"); [seen, saved] = await settled("Stage"); ok("if the second fails, it goes back to the first", seen === saved && saved === "quoted", `${seen}, ${saved}`); await p.unrouteAll();
+  await p.route(API_CLIENTS, async r => { if (r.request().method() === "GET") { const a = await r.fetch(); await pause(700); await r.fulfill({ response: a }); } else await r.fallback(); }); await p.click(".back"); await p.locator(".clients tbody tr").first().waitFor(); await choose(p, "Stage of Quick Client", "Paid"); await told(p, "moved to paid"); await p.waitForTimeout(2200); [seen, saved] = [STAGE[await shows(p, "Stage of Quick Client")], await stage()]; ok("a list that was already loading does not bring the old stage back", seen === "paid" && saved === "paid", `${seen}, ${saved}`); await p.unrouteAll();
+  // Undo from the keyboard; a message with the focus on it stays
+  await p.getByLabel("Stage of Quick Client").focus(); await choose(p, "Stage of Quick Client", "Declined"); await told(p, "moved to declined"); await p.keyboard.press("Control+z"); await told(p, "moved to paid"); ok("Ctrl+Z is undo", await stage() === "paid");
+  await p.locator("#notice button").focus(); await p.waitForTimeout(16000); ok("a message does not vanish while it has the focus", await p.locator("#notice .slab").count() === 1); await p.keyboard.press("Enter"); await told(p, "moved to declined"); ok("and pressing it puts the focus back where it was", await p.evaluate(() => document.activeElement.ariaLabel) === "Stage of Quick Client");
+  // a row that leaves the filtered list hands the focus on
+  await p.locator(".filter button", { hasText: "Declined" }).click(); await p.getByLabel("Stage of Quick Client").focus(); await choose(p, "Stage of Quick Client", "Paid"); await told(p, "moved to paid"); ok("when a row leaves the list, the focus does not fall to the top", await p.evaluate(() => document.activeElement !== document.body));
+  await adm("DELETE", "/rest/v1/clients?stage=eq.declined"); await p.reload(); await h1(p, "Clients"); await p.locator(".filter button", { hasText: "Declined" }).click(); ok("an empty stage does not talk about searching", await p.getByText("Nobody at this stage.").isVisible()); await adm("DELETE", `/rest/v1/clients?id=eq.${id}`); await p.context().close();
+};
+
+const searching = async () => {
+  current = "searching"; const ids = [await make("José Álvarez", { phone: "(555) 010-2345" }), await make("Maeve O’Brien", { phone: "+44 7700 900123" }), await make("Zed Home", { phone: "07700 900456" }), await make("Yan Long", { phone: "+44 (0)20 7946 0958" }), await make("Xa Ext", { phone: "555-0100 x12" }), await make("Wu Two", { phone: "020 7946 0018 / 07700 900789" })];
+  const p = await ready(owner), wrong = [];
+  for (const [typed, name] of [["555-010-2345", "José"], ["555.010.2345", "José"], ["(555)0102345", "José"], ["alvarez", "José"], ["JOSE", "José"], ["+447700900123", "Maeve"], ["07700 900123", "Maeve"], ["0044 7700 900123", "Maeve"], ["O'Brien", "Maeve"], ["obrien", "Maeve"], ["maeve o`brien", "Maeve"], ["+44 7700 900456", "Zed"], ["+44 7700 9004", "Zed"], ["020 7946 0958", "Yan"], ["+442079460958", "Yan"]]) { await p.fill("#search", typed); const got = await p.locator(".clients .name").allTextContents(); if (got.length !== 1 || !got[0].startsWith(name)) wrong.push(`${typed}: ${got}`); }
+  ok("search finds people however the number or name is typed", !wrong.length, wrong.join("; "));
+  const want = ["tel:5550102345", "tel:+447700900123", "tel:07700900456", "tel:+442079460958", "tel:5550100", "tel:02079460018"], got = []; for (const id of ids) { await visit(p, id); got.push(await p.locator("a[href^='tel:']").getAttribute("href")); } ok("call links dial the main number only", got.join() === want.join(), got.join());
+  for (const id of ids) await adm("DELETE", `/rest/v1/clients?id=eq.${id}`); await p.context().close();
+};
+
+const small = async () => {
+  current = "small things"; const id = await make("Enter Twice"), p = await ready(owner); await visit(p, id);
+  await btn(p, "Delete client").focus(); await p.keyboard.press("Enter"); await p.locator("dialog").waitFor(); ok("the delete question opens on Cancel and reads out its warning", await focused(p) === "Cancel" && await p.evaluate(() => document.getElementById(document.querySelector("dialog").getAttribute("aria-describedby")).textContent.includes("can’t be undone"))); await shot(p, "desk-28-delete-focus"); await p.keyboard.press("Enter"); await p.locator("dialog").waitFor({ state: "detached" }); ok("so Enter twice deletes nobody", !!await row("clients", `id=eq.${id}`) && await focused(p) === "Delete client");
+  await editDetails(p); await p.locator("section [name=notes]").fill("x".repeat(4900)); ok("near the limit it counts", await p.getByText("4,900 of 5,000 characters").isVisible()); await p.locator("section [name=notes]").fill("x".repeat(7003)); await p.locator("#f-notes-p:visible", { hasText: "That’s 2,003 characters too long." }).waitFor(); await btn(p, "Save").click(); ok("text that is too long is not cut, and not saved until it fits", (await p.inputValue("section [name=notes]")).length === 7003 && !await row("client_notes", `client_id=eq.${id}`)); await p.locator("#f-notes-p").scrollIntoViewIfNeeded(); await shot(p, "desk-29-too-long"); await p.keyboard.press("Escape");
+  ok("the current screen is announced", await p.evaluate(() => { location.hash = "#/team"; return new Promise(r => setTimeout(() => r([...document.querySelectorAll("#bar [aria-current]")].map(a => a.textContent + a.getAttribute("aria-current")).join()), 100)); }) === "Teampage");
+  await p.click("nav >> text=Account"); await btn(p, "Log out").click(); await h1(p, "Log in"); await btn(p, "Log in").click(); ok("a sign-in error belongs to its field", await p.locator("#email").evaluate(e => e.getAttribute("aria-invalid") === "true" && document.getElementById(e.getAttribute("aria-describedby")).textContent) === "Type your email address first."); await login(p, owner); await h1(p, "Clients"); ok("logging in after logging out starts on the list", !/account/.test(p.url()));
+  // pending: only says nothing changed when nothing changed
+  const w = await open("phone"); await adm("PATCH", `/rest/v1/profiles?id=eq.${pending.id}`, { role: "pending" }); await login(w, pending); await h1(w, "Waiting"); await btn(w, "Check again").click(); await told(w, "Nothing has changed yet"); await adm("PATCH", `/rest/v1/profiles?id=eq.${pending.id}`, { role: "sales" }); await w.waitForTimeout(900); await btn(w, "Check again").click(); await h1(w, "Clients"); await w.waitForTimeout(200); ok("being let in is not called “nothing has changed”", !(await w.locator("#notice").innerText()).includes("Nothing")); await w.context().close();
+  // reconnecting keeps what is on the screen
+  const s = await open("phone"); s.expectTrouble = true; const blip = async () => { await s.context().setOffline(true); await s.locator("#offline").waitFor(); await s.context().setOffline(false); await s.locator("#offline").waitFor({ state: "hidden" }); await s.waitForTimeout(500); };
+  await s.fill("#email", other.email); await s.fill("#password", "half typed"); await blip(); ok("finding signal again leaves the log in screen as it was", await s.inputValue("#email") === other.email && await s.inputValue("#password") === "half typed"); await btn(s, "Email me a link").click(); await h1(s, "Check your email"); await s.fill("#code", "1234"); await blip(); ok("and the emailed code screen", await s.locator("#code").isVisible() && await s.inputValue("#code") === "1234"); await s.context().close();
+  await adm("DELETE", `/rest/v1/clients?id=eq.${id}`); await p.context().close();
+};
+
+const noSignal = async () => {
+  current = "opened with no signal"; const id = await make("Far Away"), p = await ready(owner, "phone"); await visit(p, id); await p.fill("textarea[name=body]", "Typed in the lift"); await editDetails(p); await p.fill("section [name=phone]", "020 7946 0999"); await p.reload(); await h1(p, "Far Away"); await p.evaluate(() => navigator.serviceWorker.ready);
+  p.expectTrouble = true; await p.context().setOffline(true); let t = Date.now(); await p.reload(); await p.getByText("You’re offline.", { exact: true }).waitFor(); t = Date.now() - t; ok(`says so at once (${t}ms)`, t < 2000);
+  ok("and what was typed on that client is there", await p.inputValue("textarea[name=body]") === "Typed in the lift" && await p.inputValue("[name=phone]") === "020 7946 0999" && (await p.locator("main").innerText()).includes("The tech note on Far Away, not saved yet")); await shot(p, "phone-81-offline-client"); await p.fill("textarea[name=body]", "Typed in the lift, and more");
+  t = Date.now(); await p.click("nav >> text=Clients"); await p.locator("a", { hasText: "The tech note on Far Away" }).waitFor(); ok(`the list says what is waiting (${Date.now() - t}ms)`, Date.now() - t < 1500); await shot(p, "phone-82-offline-list"); await p.click("text=The tech note on Far Away"); await p.locator("textarea[name=body]").waitFor();
+  await p.context().setOffline(false); await p.locator(".facts").first().waitFor({ state: "attached" }); ok("with signal again the page fills in around it", await p.inputValue("textarea[name=body]") === "Typed in the lift, and more"); await btn(p, "Add note").click(); await told(p, "Note added"); await btn(p, "Save").click(); await told(p, "Details saved"); ok("and it saves", (await row("tech_notes", `client_id=eq.${id}`)).body === "Typed in the lift, and more" && (await row("clients", `id=eq.${id}`)).phone === "020 7946 0999");
+  await adm("DELETE", `/rest/v1/clients?id=eq.${id}`); await p.context().close();
+};
+
+const thumbs = async () => {
+  current = "phone"; sizes.phone = { width: 390, height: 844 }; const id = await make("Thumb Client", { business: "Castillo Bakery", assigned_to: other.id }), p = await ready(owner, "phone"); await shot(p, "phone-83-list"); ok("an owner’s list says who has each client", (await p.locator("tr", { hasText: "Thumb Client" }).locator(".sub").innerText()) === "Bola Finch · Castillo Bakery");
+  await p.locator(".filter button", { hasText: "Declined" }).click(); await p.click("nav >> text=Account"); await h1(p, "Account"); await p.click("nav >> text=Clients"); await p.locator(".filter button").first().waitFor(); ok("coming back, the chosen stage is in view", await p.locator(".filter [aria-pressed=true]").evaluate(b => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })); await p.locator(".filter button", { hasText: "All" }).click();
+  await p.setViewportSize({ width: 390, height: 300 }); await p.evaluate(() => scrollTo(0, 400)); await p.click("nav >> text=Clients"); ok("pressing Clients again goes to the top", await p.evaluate(() => scrollY) === 0); await p.setViewportSize(sizes.phone);
+  await visit(p, id); const order = async page => (await page.locator("main h2").allInnerTexts()).join(), top = b => b.evaluate(e => e.getBoundingClientRect().bottom); ok("for an owner money comes before tech, and recording a payment is on the first screen", await order(p) === "Details,Money,Tech,History" && await top(btn(p, "Record a payment")) < 788); await shot(p, "phone-84-client");
+  await editDetails(p); await p.locator("section [name=notes]").fill("Line\n".repeat(30)); await btn(p, "Save").click(); await told(p, "Details saved"); ok("after saving, the section you edited is in view", await p.locator("#s-details").evaluate(e => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom < innerHeight; }));
+  await p.click("nav >> text=Add"); await p.fill("[name=name]", "Next Key"); const went = []; for (let i = 0; i < 4; i++) { await p.keyboard.press("Enter"); went.push(await p.evaluate(() => document.activeElement.name)); if (i < 3) await p.keyboard.type(["Biz", "020 7946 0011", "a@b.example"][i]); }
+  ok("the Next key moves on and adds nobody", went.join() === "business,phone,email,services" && !await row("clients", "name=eq.Next%20Key"), went.join()); ok("and that is what the key is called", await p.locator("[name=name]").getAttribute("enterkeyhint") === "next");
+  await p.goto(SITE + "/app/#/"); await h1(p, "Clients"); const long = await p.context().newPage(); await long.goto(SITE + "/app/#/new"); await long.fill("[name=name]", "Bartholomew Featherstonehaugh-Cholmondeley Junior the Third"); await long.click("nav >> text=Clients"); await long.locator(".kept a").waitFor(); await shot(long, "phone-85-unfinished"); await long.close();
+  const t = await ready(tech, "phone"); await visit(t, id); ok("for tech, tech work still comes first", await order(t) === "Tech,Details,History"); await shot(t, "phone-86-tech-client"); await t.context().close();
+  // turned sideways, and tablets: as big as on a phone
+  for (const [w, hgt] of [[844, 390], [1024, 768], [1180, 820]]) {
+    await p.setViewportSize({ width: w, height: hgt }); const bad = [];
+    for (const where of ["", "client/" + id, "team", "account", "new"]) { await p.goto(`${SITE}/app/#/${where}`); await p.waitForTimeout(500); if (where.startsWith("client")) await editDetails(p);
+      bad.push(...await p.evaluate(() => [...document.querySelectorAll("a,button,input,textarea,select")].filter(e => e.offsetParent && !e.closest("[aria-hidden]")).map(e => [e, (e.type === "checkbox" ? e.closest("label") : e).getBoundingClientRect()]).filter(([e, r]) => r.width && (r.height < 43.5 || r.width < 43.5 || e.matches("input:not([type=checkbox]),textarea,select") && parseFloat(getComputedStyle(e).fontSize) < 16)).map(([e, r]) => `${e.textContent.trim().slice(0, 20) || e.name} ${Math.round(r.width)}x${Math.round(r.height)}`)));
+      if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) bad.push(where + " scrolls sideways"); if (shots) await p.screenshot({ path: `${shots}/touch-${w}-${where.split("/")[0] || "list"}.png` }); if (where.startsWith("client")) await p.keyboard.press("Escape"); }
+    ok(`by touch at ${w}x${hgt} everything is big enough for a thumb and no field zooms`, !bad.length, bad.slice(0, 6).join("; "));
+  }
+  await visit(p, id); await p.fill("textarea[name=body]", "turning"); await p.setViewportSize(sizes.phone); await p.waitForTimeout(200); ok("turning the phone round keeps the typing and the keyboard", await p.inputValue("textarea[name=body]") === "turning" && await p.evaluate(() => document.activeElement.name) === "body");
+  await adm("DELETE", `/rest/v1/clients?id=eq.${id}`); await p.context().close();
+};
+
 // === installed: cache, policy, update ===
 const installed = async () => {
   current = "installed app"; const p = await open("phone"); await login(p, owner); await h1(p, "Clients");
@@ -355,11 +505,13 @@ const installed = async () => {
   current = "iPhone"; const i = await open("phone", { userAgent: devices["iPhone 13"].userAgent }); await login(i, tech); await i.locator("#hint", { hasText: "home screen" }).waitFor(); await shot(i, "phone-61-iphone-hint"); await btn(i, "Got it").click(); await i.reload(); await h1(i, "Clients"); ok("the home screen hint shows once", await i.locator("#hint p").count() === 0);
 };
 
-try {
-  const o = await asOwner(); await asSales(); await seed(); await asTech(); await asPending(o); await asSalesAfter(); await byEmail(); await planted(); await badRows(); await endings(); await onDesk(); await installed();
-} catch (e) {
-  ok(`stopped: ${e.message.split("\n").slice(0, 4).join(" ")} ${(e.stack || "").match(/ui\.mjs:\d+:\d+/g)?.[0]}`, false);
-  const last = browser.contexts().at(-1)?.pages().at(-1); if (last && shots) await last.screenshot({ path: `${shots}/stopped.png` });
+// Each of these stands on its own, so one can be run by itself: ONLY=amounts node supabase/tests/ui.mjs
+const alone = [together, amounts, lostReplies, quickStages, searching, small, noSignal, thumbs], only = process.env.ONLY?.split(",");
+const life = async () => { const o = await asOwner(); await asSales(); await seed(); await asTech(); await asPending(o); await asSalesAfter(); await byEmail(); await planted(); await badRows(); await endings(); await onDesk(); };
+if (only) await seed();
+for (const part of only ? alone.filter(f => only.includes(f.name)) : [life, ...alone, installed]) try { await part(); } catch (e) {
+  ok(`stopped: ${e.message.split("\n").slice(0, 4).join(" ")} ${(e.stack || "").match(/ui\.mjs:\d+:\d+/g)?.join(" ")}`, false);
+  const last = browser.contexts().at(-1)?.pages().at(-1); if (last && shots) await last.screenshot({ path: `${shots}/stopped-${part.name}.png` });
 }
 ok(`no console errors and no outside requests ${troubles.slice(0, 5).join(" | ")}`, !troubles.length);
 await browser.close(); server.close(); gate.close();

@@ -1,5 +1,7 @@
 # Setting up the CRM's database
 
+**Already set up before 24 December 2026? Run `crm.sql` once more, before the new app is published:** SQL Editor, New query, paste all of it, Run. Nothing is lost, and the app people have open keeps working (its history leaves out money until it updates). The new app cannot save client details or show history until it is done.
+
 About 20 minutes, once, in the [Supabase dashboard](https://supabase.com/dashboard).
 
 1. **Make a project.** Pick the region nearest the team. Keep the database password somewhere safe. The app never needs it.
@@ -42,7 +44,7 @@ Once that is connected, also add `{{ .Token }}` to the **Magic link or OTP** ema
 
 **Backups.** Free projects have no backups you can download, so take your own copy, say once a month, and keep it somewhere private: it holds every client's details.
 
-- In the dashboard: Table Editor, open a table, and export it as CSV. Do this for `clients`, `client_notes`, `client_tech`, `tech_notes`, `client_money`, `payments`, `activity` and `profiles`.
+- In the dashboard: Table Editor, open a table, and export it as CSV. Do this for `clients`, `client_notes`, `client_tech`, `tech_notes`, `client_money`, `payments`, `history` and `profiles`.
 - Or all of it in one file, from a computer with PostgreSQL 17 or later installed. Press Connect at the top of the project, copy the session pooler connection string, put your database password in it, and run:
 
 ```
@@ -57,6 +59,8 @@ Neither includes the logins themselves. Never save a copy in this repository: ev
 - A salesperson sees the clients assigned to them. When an owner passes a client to somebody else, the first person stops seeing it, even if they added it. "Added by" stays on the record for good.
 - Sales set the quote and monthly amount on their own clients. Only owners set the commission. The tech team reads a client's notes, so keep prices in the money section.
 - Payments and amounts do not move a client up the list. The tech team sees that order, and could tell from it that money had come in.
+- `client_money`, `payments` and `history` are views. What is behind the money ones is in the `private` schema, where a tech login cannot even measure how long it takes to look. To change something by hand, use the views.
+- Two people can have the same client open. Whoever saves second is told that it changed in the meantime, and nothing is overwritten.
 - Sales see the names of people on their own clients, and nobody else's.
 
 ## Tests
@@ -67,5 +71,6 @@ They need Docker, Node and, for the second, Playwright. They start their own thr
 supabase/tests/stack.sh           # start it and load crm.sql twice
 node supabase/tests/access.mjs    # who can do what, on every table
 node supabase/tests/ui.mjs shots  # the app in a browser, as each role
+ONLY=amounts node supabase/tests/ui.mjs   # one part of it: see the list at the end of the file
 supabase/tests/stack.sh stop
 ```
