@@ -155,19 +155,20 @@ body:has(.lost){display:flex;flex-direction:column;min-height:100vh;min-height:1
 .job h2{font-size:clamp(46px,7.6vw,108px);line-height:.96;letter-spacing:-.01em;max-width:8em}
 .job h3{margin-top:80px;font-size:32px;font-weight:400;letter-spacing:-.04em}
 .job h4{margin:0;font-size:26px;font-weight:500;line-height:1.15;letter-spacing:-.02em}
-.sum,.views,.end,.parts li{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:24px}
+.sum,.views,.end{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:24px}
 .sum{margin-top:40px;align-items:start}
 .sum>p:first-child{grid-column:span 2;max-width:18em;font-size:40px;line-height:1.15;letter-spacing:-.03em}
 .kind{padding-top:10px}
-.steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin:32px 3px 0 0}
-.steps svg{display:block;width:calc(100% + 3px);border:var(--line)}
-.steps li div{padding:20px 20px 0 0}
-.steps p,.views p{margin-top:8px}
-.views,.end,.parts{margin-top:32px}
+.shots{margin-top:32px}
+.shots ol{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:48px 24px;counter-reset:n}
+.shots li{counter-increment:n}
+.shots h4{display:flex;align-items:center;gap:12px}
+.shots h4::before{content:counter(n);flex:none;display:grid;place-items:center;width:48px;height:48px;margin-bottom:-3px;border:var(--line);background:var(--lime);font:26px/1 var(--caps)}
+.shots img{display:block;width:100%;height:auto;border:var(--line)}
+.shots p{margin-top:16px;padding-right:8px}
+.views p{margin-top:8px}
+.views,.end{margin-top:32px}
 .views>li,.nums li{padding-top:20px;border-top:var(--rule)}
-.parts{border-bottom:var(--rule)}
-.parts li{align-items:baseline;padding:14px 0;border-top:var(--rule)}
-.parts p{grid-column:span 2}
 .end{align-items:end}
 .nums{grid-column:span 2;display:grid;grid-template-columns:1fr 1fr;column-gap:24px}
 .nums b{display:block;margin-bottom:12px;font:min(9.5vw,120px)/1 var(--caps)}
@@ -177,6 +178,7 @@ body:has(.lost){display:flex;flex-direction:column;min-height:100vh;min-height:1
 @media(min-width:781px){.two h2{font-size:min(var(--big),calc((50vw - 2*var(--gut))/9.4))}}
 @media(max-width:1199px){
   :root{--gut:40px;--big:48px}
+  .shots ol{grid-template-columns:repeat(3,minmax(0,1fr))}
   .row{gap:12px}
   .tel{display:none}
   .hero .btn{padding-inline:16px}
@@ -211,10 +213,10 @@ body:has(.lost){display:flex;flex-direction:column;min-height:100vh;min-height:1
   .end{row-gap:24px}
   .job h3{margin-top:64px}
   .views>li+li{margin-top:32px}
-  .steps{grid-template-columns:minmax(0,1fr);margin:24px 0 3px}
-  .steps li{display:grid;grid-template-columns:clamp(104px,34%,200px) minmax(0,1fr);column-gap:20px}
-  .steps svg{width:100%;height:calc(100% + 3px)}
-  .steps li div{padding:16px 0 20px}
+  .shots{margin:24px calc(-1*var(--gut)) 0;padding-bottom:16px;overflow-x:auto;scroll-snap-type:x proximity;scroll-padding-inline:var(--gut)}
+  .shots:focus-visible{outline-offset:-3px}
+  .shots ol{grid-template-columns:repeat(5,min(72vw,280px));gap:16px;width:max-content;padding-inline:var(--gut)}
+  .shots li{scroll-snap-align:start}
   .nums b{font-size:88px}
 }
 @media(max-width:780px){
@@ -251,8 +253,6 @@ body:has(.lost){display:flex;flex-direction:column;min-height:100vh;min-height:1
   .intro .in{display:block}
   .intro p{margin-top:16px}
   .sum>p:first-child{font-size:28px}
-  .parts li{grid-template-columns:minmax(0,1fr);row-gap:4px}
-  .parts p{grid-column:auto}
   .nums{grid-template-columns:minmax(0,1fr)}
   .nums li{padding:16px 0}
   .nums li:last-child{border-bottom:var(--rule)}

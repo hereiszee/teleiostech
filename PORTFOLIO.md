@@ -55,7 +55,7 @@ When the build session cannot be asked, a different session reads it:
 - Real screens of the real product, not mock-ups, unless labelled as design concepts.
 - Phone at 390x844 and desktop at 1440x900, PNG at 2x, fictional data only.
 - If the product sits behind a login or a bot check, the owner captures them by hand, or the build session captures them from a local run with demo data.
-- Stored in `portfolio/img/<project>/`, named for what they show (`tenant-home-phone.png`).
+- Stored in `portfolio/img/<project>/`, as WebP under 120 KB each, named for what they show (`tenant-home.webp`). The PNG originals stay out of the repository.
 - A project can go on the page without pictures. It cannot go on with misleading ones.
 
 ## The brief file
