@@ -54,6 +54,10 @@ Things the owner removed and does not want back: a "Teleios is Greek for complet
 
 **Not built yet:** a contact form. The owner dropped it for launch and wants it later. GitHub Pages cannot run server code, so it needs a form service.
 
+## The work page
+
+`work.html` shows what has been built, one `<article>` per project (a comment in the file explains how to add one). `PORTFOLIO.md` is the guide for getting the facts and pictures out of a build and onto that page; `portfolio/` holds the cleared wording and the images. Projects are shown by how they work, with real screenshots on made-up data, and without their name, owner, client, stage or technology unless the owner says otherwise. This repository is public: working notes about other projects stay out of it. The owner approves every project before it goes live.
+
 ## The CRM
 
 A private, login-only client list that installs to a phone's home screen.
