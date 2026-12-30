@@ -22,9 +22,10 @@
   // "Ask about a website" opens an email with the subject "Asking about a website".
   if (c.email) for (const a of document.querySelectorAll(".ask")) a.href = mail(a.textContent.replace("Ask", "Asking"));
 
-  // Phone bar: shown once the hero buttons have scrolled away.
+  // Phone bar: shown once the hero buttons have scrolled away, or always on a page without them.
   const bar = document.querySelector(".bar");
-  if (bar) new IntersectionObserver(([e]) => bar.classList.toggle("off", e.isIntersecting)).observe(document.querySelector(".hero .row"));
+  const heroRow = document.querySelector(".hero .row");
+  if (bar && heroRow) new IntersectionObserver(([e]) => bar.classList.toggle("off", e.isIntersecting)).observe(heroRow);
 
   document.getElementById("year").textContent = new Date().getFullYear();
 }
